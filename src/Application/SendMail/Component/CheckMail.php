@@ -36,7 +36,7 @@ final readonly class CheckMail
             $to[] = $address;
         }
         $subject = trim($mail->subject);
-        if ($subject === '' || mb_strlen($subject) > self::MAX_SUBJECT || preg_match('/[\r\n]/', $subject) === 1) {
+        if ($subject === '' || mb_strlen($subject) > self::MAX_SUBJECT || strpbrk($subject, "\r\n") !== false) {
             return new InvalidMail('subject', 'A subject is 1 to ' . self::MAX_SUBJECT . ' characters on one line.');
         }
         if (mb_strlen($mail->text) > self::MAX_TEXT) {

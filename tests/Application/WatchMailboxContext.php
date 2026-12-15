@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tests\Application;
 
-use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Application\WatchMailbox\Data\Watched;
+use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Application\WatchMailbox\WatchMailbox;
 use App\Infrastructure\InMemory\InMemoryMailbox;
 use App\Tests\Doubles\SettableClock;

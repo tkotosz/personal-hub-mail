@@ -47,7 +47,10 @@ interface Gmail
      *
      * @throws RuntimeException Gmail is down
      */
-    public function attachment(string $messageId, string $name): AttachmentContent|MessageNotFound|AttachmentNotFound|NotConnected;
+    public function attachment(
+        string $messageId,
+        string $name,
+    ): AttachmentContent|MessageNotFound|AttachmentNotFound|NotConnected;
 
     /** @throws RuntimeException Gmail is down or refused the message */
     public function send(OutgoingMail $mail): SentMail|NotConnected;

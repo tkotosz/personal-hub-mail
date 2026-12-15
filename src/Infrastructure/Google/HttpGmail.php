@@ -24,9 +24,12 @@ use PersonalHub\Sdk\Connections\Connections;
 use PersonalHub\Sdk\Connections\ConnectionsUnavailable;
 use PersonalHub\Sdk\Connections\NoCredential;
 use RuntimeException;
+use Safe\DateTimeImmutable as SafeTime;
 use Symfony\Component\Mime\Email;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+
+use function Safe\preg_match;
 
 /**
  * The owner's Gmail over its REST API (gmail.googleapis.com, `users/me`), with the access token
@@ -71,7 +74,7 @@ final class HttpGmail implements Gmail
             throw new RuntimeException('Gmail started a watch without its expiry');
         }
 
-        return new WatchStarted(self::historyId($body), new DateTimeImmutable('@' . intdiv((int) $expiration, 1000)));
+        return new WatchStarted(self::historyId($body), new SafeTime('@' . intdiv((int) $expiration, 1000)));
     }
 
     public function history(HistoryId $after): HistoryChanges|HistoryExpired|NotConnected
@@ -155,8 +158,10 @@ final class HttpGmail implements Gmail
         return $labels instanceof NotConnected ? $labels : GmailMessage::read($message, $labels);
     }
 
-    public function attachment(string $messageId, string $name): AttachmentContent|MessageNotFound|AttachmentNotFound|NotConnected
-    {
+    public function attachment(
+        string $messageId,
+        string $name,
+    ): AttachmentContent|MessageNotFound|AttachmentNotFound|NotConnected {
         $message = $this->full($messageId);
         if (!is_array($message)) {
             return $message;
@@ -169,7 +174,10 @@ final class HttpGmail implements Gmail
         $data = Json::string($body, 'data');
         $attachmentId = Json::string($body, 'attachmentId');
         if ($data === '' && $attachmentId !== '') {
-            $answer = $this->call('GET', '/messages/' . rawurlencode($messageId) . '/attachments/' . rawurlencode($attachmentId));
+            $answer = $this->call(
+                'GET',
+                '/messages/' . rawurlencode($messageId) . '/attachments/' . rawurlencode($attachmentId),
+            );
             if ($answer instanceof NotConnected) {
                 return $answer;
             }

@@ -30,6 +30,8 @@ final class StandInFiles implements Files
     public function read(string $path): FileContent|FileNotFound
     {
         // the files service answers 403 outside mail's folder: mail sees no file there
-        return str_starts_with($path, 'mail/') && isset($this->files[$path]) ? $this->files[$path] : new FileNotFound($path);
+        return str_starts_with($path, 'mail/') && isset($this->files[$path])
+            ? $this->files[$path]
+            : new FileNotFound($path);
     }
 }

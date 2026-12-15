@@ -43,13 +43,19 @@ final class TakePushContext implements Context
     #[When('Gmail announces the point :point')]
     public function gmailAnnouncesThePoint(string $point): void
     {
-        $this->lastResult->value = $this->pipelines->run(TakePush::class, new PushReceived(StandInPushSender::SIGNED, $point));
+        $this->lastResult->value = $this->pipelines->run(
+            TakePush::class,
+            new PushReceived(StandInPushSender::SIGNED, $point),
+        );
     }
 
     #[When('Gmail sends a push without a point')]
     public function gmailSendsAPushWithoutAPoint(): void
     {
-        $this->lastResult->value = $this->pipelines->run(TakePush::class, new PushReceived(StandInPushSender::SIGNED, null));
+        $this->lastResult->value = $this->pipelines->run(
+            TakePush::class,
+            new PushReceived(StandInPushSender::SIGNED, null),
+        );
     }
 
     #[Then('the push is taken')]

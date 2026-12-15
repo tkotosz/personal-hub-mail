@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Application\WatchMailbox;
 
 use App\Application\WatchMailbox\Component\StartWatch;
-use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Application\WatchMailbox\Data\Watched;
+use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Domain\NotConnected;
 use Turnout\Pipeline\BrokenPipe;
 use Turnout\Pipeline\Pipeline;

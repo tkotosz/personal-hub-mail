@@ -77,15 +77,15 @@ final class MailboxContext implements Context
     #[Given('this message arrives:')]
     public function thisMessageArrives(TableNode $table): void
     {
-        $message = $table->getRowsHash();
-        $attachment = (string) ($message['attachment'] ?? '');
+        $message = self::rows($table);
+        $attachment = $message['attachment'] ?? '';
         $this->gmail->arrive(
-            (string) $message['id'],
-            (string) $message['from'],
-            (string) $message['subject'],
-            self::list((string) $message['labels']),
+            $message['id'] ?? '',
+            $message['from'] ?? '',
+            $message['subject'] ?? '',
+            self::list($message['labels'] ?? ''),
             $attachment === '' ? [] : [$attachment => "%PDF $attachment"],
-            (string) ($message['text'] ?? ''),
+            $message['text'] ?? '',
         );
     }
 
@@ -234,6 +234,21 @@ final class MailboxContext implements Context
     public function mailHasNoGmailConnection(): void
     {
         Assert::isInstanceOf($this->lastResult->value, NotConnected::class);
+    }
+
+    /**
+     * A table of two columns, names and values, as a map.
+     *
+     * @return array<string, string>
+     */
+    public static function rows(TableNode $table): array
+    {
+        $rows = [];
+        foreach ($table->getRows() as $row) {
+            $rows[$row[0] ?? ''] = $row[1] ?? '';
+        }
+
+        return $rows;
     }
 
     /** @return list<string> "a, b" as ["a", "b"] */

@@ -52,7 +52,8 @@ final class InMemoryReceivedMessages implements ReceivedMessages, RecentMessages
         $newestFirst = array_values($this->messages);
         usort(
             $newestFirst,
-            static fn (AnnouncedMessage $a, AnnouncedMessage $b): int => [$b->announcedAt, $b->receivedAt] <=> [$a->announcedAt, $a->receivedAt],
+            static fn (AnnouncedMessage $a, AnnouncedMessage $b): int
+                => [$b->announcedAt, $b->receivedAt] <=> [$a->announcedAt, $a->receivedAt],
         );
 
         return array_slice($newestFirst, 0, $count);

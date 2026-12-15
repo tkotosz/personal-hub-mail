@@ -13,6 +13,8 @@ use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Throwable;
 
+use function Safe\preg_match;
+
 /**
  * Whether a push came from the hub's Gmail push subscription: Pub/Sub signs each push with an
  * OpenID Connect token of the subscription's service account. The token's signature is checked
@@ -43,6 +45,7 @@ final readonly class GooglePushSender implements PushSender
             $this->audience === ''
             || $this->serviceAccount === ''
             || preg_match('/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/', $authorization, $token) !== 1
+            || !isset($token[1])
         ) {
             return false;
         }

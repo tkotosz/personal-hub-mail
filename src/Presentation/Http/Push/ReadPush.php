@@ -17,7 +17,6 @@ use Turnout\Http\Routing\Matched;
 final readonly class ReadPush
 {
     /** @param Matched<array{}> $matched */
-    #[NoThrow]
     public function __invoke(Matched $matched): PushReceived
     {
         return new PushReceived(
@@ -32,6 +31,8 @@ final readonly class ReadPush
         try {
             $push = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
             $data = is_array($push) && is_array($push['message'] ?? null) ? $push['message']['data'] ?? null : null;
+            // false is an answer here (no base64), not a failure: PHP's own function
+            // @phpstan-ignore theCodingMachineSafe.function
             $decoded = is_string($data) ? base64_decode($data, true) : false;
             $notification = is_string($decoded) ? json_decode($decoded, true, 4, JSON_THROW_ON_ERROR) : null;
         } catch (JsonException) {

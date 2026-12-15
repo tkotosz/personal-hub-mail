@@ -32,7 +32,8 @@ final readonly class PostgresMailbox implements MailboxState
         ]));
         try {
             $row = $this->pdo->query(
-                "SELECT history_id::text AS history_id, notified_history_id::text AS notified_history_id, read_wanted, gaps, problem, $times FROM mailbox WHERE id = 1",
+                'SELECT history_id::text AS history_id, notified_history_id::text AS notified_history_id, '
+                . "read_wanted, gaps, problem, $times FROM mailbox WHERE id = 1",
             );
             $row = $row === false ? false : $row->fetch(PDO::FETCH_ASSOC);
         } catch (PDOException $exception) {
@@ -116,6 +117,10 @@ final readonly class PostgresMailbox implements MailboxState
             return null;
         }
 
-        return is_string($value) ? HistoryId::from($value) ?? throw new RuntimeException("A stored history id is no number: $value") : null;
+        if (!is_string($value)) {
+            return null;
+        }
+
+        return HistoryId::from($value) ?? throw new RuntimeException("A stored history id is no number: $value");
     }
 }

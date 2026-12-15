@@ -25,8 +25,8 @@ use Tkotosz\CloudEventsOutbox\Pdo\OutboxRelay;
 use Turnout\Console\Outcome;
 use Turnout\Console\Tone;
 use Turnout\Pipeline\Ask;
-use Turnout\Pipeline\Effects;
 use Turnout\Pipeline\BrokenPipe;
+use Turnout\Pipeline\Effects;
 use Turnout\Pipeline\Stop;
 use Turnout\Pipelines;
 

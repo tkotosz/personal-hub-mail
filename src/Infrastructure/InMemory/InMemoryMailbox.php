@@ -10,70 +10,82 @@ use App\Domain\MailboxState;
 use App\Domain\WatchStarted;
 use DateTimeImmutable;
 
-/** The mailbox's state in memory: for the application tests. */
+/** The mailbox's state in memory, column by column as the PostgreSQL row: for the application tests. */
 final class InMemoryMailbox implements MailboxState
 {
-    private Mailbox $mailbox;
-
-    public function __construct()
-    {
-        $this->mailbox = new Mailbox();
-    }
+    private ?HistoryId $historyId = null;
+    private ?HistoryId $notifiedHistoryId = null;
+    private ?DateTimeImmutable $lastNotificationAt = null;
+    private ?DateTimeImmutable $lastReadAt = null;
+    private bool $readWanted = false;
+    private ?DateTimeImmutable $watchedAt = null;
+    private ?DateTimeImmutable $watchExpiresAt = null;
+    private ?DateTimeImmutable $watchTriedAt = null;
+    private int $gaps = 0;
+    private ?DateTimeImmutable $lastGapAt = null;
+    private ?string $problem = null;
+    private ?DateTimeImmutable $problemAt = null;
 
     public function current(): Mailbox
     {
-        return $this->mailbox;
+        return new Mailbox(
+            $this->historyId,
+            $this->notifiedHistoryId,
+            $this->lastNotificationAt,
+            $this->lastReadAt,
+            $this->readWanted,
+            $this->watchedAt,
+            $this->watchExpiresAt,
+            $this->watchTriedAt,
+            $this->gaps,
+            $this->lastGapAt,
+            $this->problem,
+            $this->problemAt,
+        );
     }
 
     public function notified(HistoryId $historyId, DateTimeImmutable $at): void
     {
-        $before = $this->mailbox->notifiedHistoryId;
-        $this->change([
-            'notifiedHistoryId' => $before === null || $historyId->isAfter($before) ? $historyId : $before,
-            'lastNotificationAt' => $at,
-        ]);
+        $this->notifiedHistoryId = self::later($historyId, $this->notifiedHistoryId);
+        $this->lastNotificationAt = $at;
     }
 
     public function read(HistoryId $upTo, DateTimeImmutable $at, bool $gap): void
     {
-        $before = $this->mailbox->historyId;
-        $this->change([
-            'historyId' => $before === null || $upTo->isAfter($before) ? $upTo : $before,
-            'lastReadAt' => $at,
-            'readWanted' => false,
-            'problem' => null,
-            'problemAt' => null,
-            ...($gap ? ['gaps' => $this->mailbox->gaps + 1, 'lastGapAt' => $at] : []),
-        ]);
+        $this->historyId = self::later($upTo, $this->historyId);
+        $this->lastReadAt = $at;
+        $this->readWanted = false;
+        $this->problem = null;
+        $this->problemAt = null;
+        if ($gap) {
+            ++$this->gaps;
+            $this->lastGapAt = $at;
+        }
     }
 
     public function watchTried(DateTimeImmutable $at): void
     {
-        $this->change(['watchTriedAt' => $at]);
+        $this->watchTriedAt = $at;
     }
 
     public function watched(WatchStarted $watch, DateTimeImmutable $at): void
     {
-        $this->change([
-            'watchedAt' => $at,
-            'watchExpiresAt' => $watch->expiresAt,
-            'readWanted' => true,
-            'problem' => null,
-            'problemAt' => null,
-            'historyId' => $this->mailbox->historyId ?? $watch->historyId,
-        ]);
+        $this->watchedAt = $at;
+        $this->watchExpiresAt = $watch->expiresAt;
+        $this->readWanted = true;
+        $this->problem = null;
+        $this->problemAt = null;
+        $this->historyId ??= $watch->historyId;
     }
 
     public function failed(string $problem, DateTimeImmutable $at): void
     {
-        $this->change(['problem' => $problem, 'problemAt' => $at]);
+        $this->problem = $problem;
+        $this->problemAt = $at;
     }
 
-    /** @param array<string, mixed> $changes the Mailbox constructor's parameters that change */
-    private function change(array $changes): void
+    private static function later(HistoryId $new, ?HistoryId $before): HistoryId
     {
-        /** @var Mailbox $mailbox the parameters are the Mailbox's own */
-        $mailbox = new Mailbox(...[...get_object_vars($this->mailbox), ...$changes]);
-        $this->mailbox = $mailbox;
+        return $before === null || $new->isAfter($before) ? $new : $before;
     }
 }

@@ -14,7 +14,11 @@ final readonly class OutgoingMail
      * @param list<FileContent> $attachments
      */
     #[NoThrow]
-    public function __construct(public array $to, public string $subject, public string $text, public array $attachments)
-    {
+    public function __construct(
+        public array $to,
+        public string $subject,
+        public string $text,
+        public array $attachments,
+    ) {
     }
 }

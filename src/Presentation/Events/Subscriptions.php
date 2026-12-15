@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Presentation\Events;
 
-
 /**
  * The events the service listens to: its queue on the `events` exchange (named after the service)
  * and the routing key patterns bound to it. Gmail granted to mail, or its connection connected

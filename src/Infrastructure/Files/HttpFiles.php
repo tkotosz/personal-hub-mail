@@ -19,8 +19,11 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 final readonly class HttpFiles implements Files
 {
-    public function __construct(private HttpClientInterface $http, private string $serviceToken, private string $baseUrl)
-    {
+    public function __construct(
+        private HttpClientInterface $http,
+        private string $serviceToken,
+        private string $baseUrl,
+    ) {
     }
 
     public function save(string $path, string $bytes, string $mediaType): SavedFile

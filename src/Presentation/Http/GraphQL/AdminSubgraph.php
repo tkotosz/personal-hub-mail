@@ -117,13 +117,21 @@ final class AdminSubgraph
 
         return match (true) {
             $saved instanceof SavedFile => ['fileId' => $saved->id, 'path' => $saved->path, 'userErrors' => []],
-            $saved instanceof MessageNotFound => self::failed(['input', 'messageId'], 'NOT_FOUND', 'No message with that id.'),
+            $saved instanceof MessageNotFound => self::failed(
+                ['input', 'messageId'],
+                'NOT_FOUND',
+                'No message with that id.',
+            ),
             $saved instanceof AttachmentNotFound => self::failed(
                 ['input', 'name'],
                 'NOT_FOUND',
                 'The message has no attachment with that name.',
             ),
-            $saved instanceof NotConnected => self::failed(null, strtoupper($saved->reason), self::notConnected($saved)),
+            $saved instanceof NotConnected => self::failed(
+                null,
+                strtoupper($saved->reason),
+                self::notConnected($saved),
+            ),
             $saved instanceof BrokenPipe => throw new RuntimeException(
                 'The attachment could not be saved',
                 0,
@@ -155,7 +163,11 @@ final class AdminSubgraph
                 "No file at $sent->path that mail may read (its own folder, mail/).",
             ),
             $sent instanceof NotConnected => self::failed(null, strtoupper($sent->reason), self::notConnected($sent)),
-            $sent instanceof BrokenPipe => throw new RuntimeException('The mail could not be sent', 0, $sent->exception),
+            $sent instanceof BrokenPipe => throw new RuntimeException(
+                'The mail could not be sent',
+                0,
+                $sent->exception,
+            ),
         };
     }
 

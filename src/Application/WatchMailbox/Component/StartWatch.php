@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Application\WatchMailbox\Component;
 
-use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Application\WatchMailbox\Data\Watched;
+use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Domain\Gmail;
 use App\Domain\MailboxState;
 use App\Domain\NotConnected;

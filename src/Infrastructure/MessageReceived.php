@@ -29,7 +29,11 @@ final readonly class MessageReceived
             'receivedAt' => $message->receivedAt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.v\Z'),
             'labels' => $message->labels,
             'attachments' => array_map(
-                static fn (AttachmentInfo $a): array => ['name' => $a->name, 'mimeType' => $a->mimeType, 'size' => $a->size],
+                static fn (AttachmentInfo $a): array => [
+                    'name' => $a->name,
+                    'mimeType' => $a->mimeType,
+                    'size' => $a->size,
+                ],
                 $message->attachments,
             ),
         ];

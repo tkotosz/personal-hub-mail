@@ -49,6 +49,9 @@ use Turnout\Http\Middlewares;
 // a setting the service cannot run without
 $required = static fn (Container $c, string $name): string => $c->get(Environment::class)->variable($name)
     ?? throw new LogicException("$name is not set (personal-hub's bin/add-service writes it; make setup)");
+// a setting that may be left empty (Gmail's push where it is not set up), or has a default
+$optional = static fn (Container $c, string $name, string $default = ''): string => $c->get(Environment::class)
+    ->variable($name) ?? $default;
 
 return [
     // the service over HTTP, the middleware every request goes through first, its console commands

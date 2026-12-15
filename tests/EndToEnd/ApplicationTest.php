@@ -11,8 +11,9 @@ use Turnout\Testing\Responses;
 
 /**
  * End to end, a few on purpose: the service booted as `public/index.php` boots it, its middleware
- * included, on the test container's stores; the contract's endpoints answered, and a note written
- * and read back through GraphQL. The rules are the features', the answers the port tests'.
+ * included, on the test container's stores and stand-ins; the contract's endpoints answered, the
+ * status read through GraphQL, and a push without a signature refused. The rules are the
+ * features', the answers the port tests'.
  */
 final class ApplicationTest extends TestCase
 {
@@ -26,25 +27,20 @@ final class ApplicationTest extends TestCase
 
         self::assertSame(['status' => 'ok', 'checks' => ['database' => 'ok']], Responses::json($health));
         self::assertStringContainsString("mail_outbox_pending 0\n", (string) $metrics->getBody());
+        self::assertStringContainsString("mail_watch_expires_in_seconds 0\n", (string) $metrics->getBody());
         self::assertSame('application/graphql; charset=utf-8', $tools->getHeaderLine('content-type'));
-        self::assertStringContainsString('@mcpTool(name: "mail_list_notes"', (string) $tools->getBody());
+        self::assertStringContainsString('@mcpTool(name: "mail_send", confirm: "always"', (string) $tools->getBody());
         self::assertNotSame('', $health->getHeaderLine('x-correlation-id'), 'the middleware ran');
     }
 
-    public function testANoteWrittenIsReadBack(): void
+    public function testTheStatusIsReadAndAPushWithoutSignatureRefused(): void
     {
         $kernel = TestContainer::kernel();
 
-        $kernel->handle(Requests::json('/graphql/admin', [
-            'query' => 'mutation { createMailNote(input: {text: "Buy bread"}) { note { id } } }',
-        ]));
-        $list = $kernel->handle(
-            Requests::json('/graphql/admin', ['query' => '{ mailNotes { nodes { text } totalCount } }']),
-        );
+        $status = $kernel->handle(Requests::json('/graphql/admin', ['query' => '{ mailStatus { problem gaps } }']));
+        $push = $kernel->handle(Requests::json('/hooks/gmail', ['message' => ['data' => '']]));
 
-        self::assertSame(
-            ['data' => ['mailNotes' => ['nodes' => [['text' => 'Buy bread']], 'totalCount' => 1]]],
-            Responses::json($list),
-        );
+        self::assertSame(['data' => ['mailStatus' => ['problem' => null, 'gaps' => 0]]], Responses::json($status));
+        self::assertSame(401, $push->getStatusCode());
     }
 }

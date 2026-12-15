@@ -6,8 +6,13 @@ namespace App\Infrastructure\Google;
 
 use App\Domain\AttachmentInfo;
 use App\Domain\MailMessage;
-use DateTimeImmutable;
+use DateTimeImmutable as Time;
 use RuntimeException;
+use Safe\DateTimeImmutable;
+
+use function Safe\mb_convert_encoding;
+use function Safe\preg_match;
+use function Safe\preg_replace;
 
 /**
  * A message as Gmail's API gives it (`format=full`) read into a MailMessage: the headers, the
@@ -49,7 +54,7 @@ final readonly class GmailMessage
     }
 
     /** @param array<array-key, mixed> $message */
-    public static function receivedAt(array $message): DateTimeImmutable
+    public static function receivedAt(array $message): Time
     {
         $milliseconds = Json::string($message, 'internalDate');
         if (preg_match('/^[0-9]{1,16}$/', $milliseconds) !== 1) {
@@ -79,7 +84,8 @@ final readonly class GmailMessage
     /** Gmail's base64url body data decoded. */
     public static function decode(string $data): string
     {
-        $bytes = base64_decode(strtr($data, '-_', '+/'), true);
+        // false is an answer here (no base64url), not a failure: PHP's own function
+        $bytes = base64_decode(strtr($data, '-_', '+/'), true); // @phpstan-ignore theCodingMachineSafe.function
         if ($bytes === false) {
             throw new RuntimeException('Gmail body data that is not base64url');
         }
@@ -171,7 +177,9 @@ final readonly class GmailMessage
     {
         $text = self::decode(Json::string(Json::object($part, 'body'), 'data'));
         $type = self::headers($part)['content-type'] ?? '';
-        $charset = preg_match('/charset="?([A-Za-z0-9_.:-]+)"?/i', $type, $match) === 1 ? strtoupper($match[1]) : 'UTF-8';
+        $charset = preg_match('/charset="?([A-Za-z0-9_.:-]+)"?/i', $type, $match) === 1 && isset($match[1])
+            ? strtoupper($match[1])
+            : 'UTF-8';
         if ($charset !== 'UTF-8' && in_array($charset, array_map(strtoupper(...), mb_list_encodings()), true)) {
             $text = mb_convert_encoding($text, 'UTF-8', $charset);
         }
@@ -182,11 +190,11 @@ final readonly class GmailMessage
     /** An HTML body as plain text: no scripts or styles, line breaks kept, entities decoded. */
     private static function plain(string $html): string
     {
-        $html = (string) preg_replace('#<(script|style|head)\b.*?</\1>#is', '', $html);
-        $html = (string) preg_replace('#<(br|/p|/div|/li|/tr|/h[1-6])\b[^>]*>#i', "\n", $html);
+        $html = preg_replace('#<(script|style|head)\b.*?</\1>#is', '', $html);
+        $html = preg_replace('#<(br|/p|/div|/li|/tr|/h[1-6])\b[^>]*>#i', "\n", $html);
         $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $text = (string) preg_replace('/[ \t\x{00A0}]+/u', ' ', $text);
-        $text = (string) preg_replace('/\s*\n\s*(\n\s*)+/', "\n\n", $text);
+        $text = preg_replace('/[ \t\x{00A0}]+/u', ' ', mb_scrub($text, 'UTF-8'));
+        $text = preg_replace('/\s*\n\s*(\n\s*)+/', "\n\n", $text);
 
         return trim($text);
     }

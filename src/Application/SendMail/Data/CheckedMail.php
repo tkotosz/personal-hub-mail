@@ -15,7 +15,11 @@ final readonly class CheckedMail
      * @param list<string> $attachments
      */
     #[NoThrow]
-    public function __construct(public array $to, public string $subject, public string $text, public array $attachments)
-    {
+    public function __construct(
+        public array $to,
+        public string $subject,
+        public string $text,
+        public array $attachments,
+    ) {
     }
 }

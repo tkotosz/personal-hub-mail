@@ -9,7 +9,11 @@ use RuntimeException;
 /** Reading values out of a decoded JSON answer, as their documented types. */
 final readonly class Json
 {
-    /** A string (a number written as one, as Gmail's ids and times are); '' when missing. */
+    /**
+     * A string (a number written as one, as Gmail's ids and times are); '' when missing.
+     *
+     * @param array<array-key, mixed> $object
+     */
     public static function string(array $object, string $key): string
     {
         $value = $object[$key] ?? '';
@@ -24,6 +28,7 @@ final readonly class Json
     /**
      * An object; [] when missing.
      *
+     * @param array<array-key, mixed> $object
      * @return array<array-key, mixed>
      */
     public static function object(array $object, string $key): array
@@ -36,6 +41,7 @@ final readonly class Json
     /**
      * A list of objects; [] when missing.
      *
+     * @param array<array-key, mixed> $object
      * @return list<array<array-key, mixed>>
      */
     public static function objects(array $object, string $key): array
@@ -51,6 +57,7 @@ final readonly class Json
     /**
      * A list of strings; [] when missing.
      *
+     * @param array<array-key, mixed> $object
      * @return list<string>
      */
     public static function strings(array $object, string $key): array

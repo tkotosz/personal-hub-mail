@@ -7,12 +7,15 @@ namespace App\Presentation\Http\Operations;
 use PDO;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Safe\Exceptions\DatetimeException;
 use Turnout\Http\Respond;
 use Turnout\Http\Routing\Matched;
 use Turnout\Http\Routing\Route;
 use Turnout\Pipeline\BrokenPipe;
 use Turnout\Pipeline\NotAccepted;
 use Turnout\Pipeline\Pipeline;
+
+use function Safe\strtotime;
 
 /**
  * GET /metrics (personal-hub contract): Prometheus text, metric names `mail_…`, read from the
@@ -55,10 +58,15 @@ final readonly class MetricsEndpoint
     {
         $row = $this->pdo->query('SELECT watch_expires_at FROM mailbox WHERE id = 1');
         $at = $row === false ? false : $row->fetchColumn();
-        // PostgreSQL writes a timestamptz as `2026-12-22 08:00:00.123+00`, which strtotime() reads
-        $expires = is_string($at) ? strtotime($at) : false;
-
-        return $expires === false ? 0 : max(0, $expires - time());
+        if (!is_string($at)) {
+            return 0;
+        }
+        try {
+            // PostgreSQL writes a timestamptz as `2026-12-22 08:00:00.123+00`, which strtotime() reads
+            return max(0, strtotime($at) - time());
+        } catch (DatetimeException) {
+            return 0;
+        }
     }
 
     /** @param 'outbox'|'received_messages' $table */

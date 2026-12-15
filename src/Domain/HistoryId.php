@@ -22,10 +22,13 @@ final readonly class HistoryId
     #[NoThrow]
     public static function from(string $text): ?self
     {
+        if (!ctype_digit($text)) {
+            return null;
+        }
         $digits = ltrim($text, '0');
-        $digits = $digits === '' && $text !== '' ? '0' : $digits;
+        $digits = $digits === '' ? '0' : $digits;
 
-        return preg_match('/^[0-9]{1,20}$/', $digits) === 1 ? new self($digits) : null;
+        return strlen($digits) <= 20 ? new self($digits) : null;
     }
 
     /** Whether this point comes after the other one. */

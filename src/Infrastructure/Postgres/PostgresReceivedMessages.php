@@ -48,7 +48,8 @@ final readonly class PostgresReceivedMessages implements ReceivedMessages, Recen
                 $this->pdo->beginTransaction();
             }
             $insert = $this->pdo->prepare(
-                'INSERT INTO received_messages (id, received_at, announced_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING',
+                'INSERT INTO received_messages (id, received_at, announced_at) VALUES (?, ?, ?) '
+                . 'ON CONFLICT (id) DO NOTHING',
             );
             $insert->execute([$message->id, Times::write($message->receivedAt), Times::write($at)]);
             $new = $insert->rowCount() > 0;
@@ -59,13 +60,25 @@ final readonly class PostgresReceivedMessages implements ReceivedMessages, Recen
                 $this->pdo->commit();
             }
         } catch (Throwable $exception) {
-            if ($own && $this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
+            if ($own) {
+                $this->rollBackOwn();
             }
-            throw new RuntimeException('The message could not be announced: ' . $exception->getMessage(), 0, $exception);
+            throw new RuntimeException(
+                'The message could not be announced: ' . $exception->getMessage(),
+                0,
+                $exception,
+            );
         }
 
         return $new;
+    }
+
+    /** The transaction this store opened, rolled back (beginTransaction may have failed: then none is open). */
+    private function rollBackOwn(): void
+    {
+        if ($this->pdo->inTransaction()) {
+            $this->pdo->rollBack();
+        }
     }
 
     public function forgetBefore(DateTimeImmutable $before): int
@@ -76,7 +89,11 @@ final readonly class PostgresReceivedMessages implements ReceivedMessages, Recen
 
             return $delete->rowCount();
         } catch (PDOException $exception) {
-            throw new RuntimeException('The messages could not be forgotten: ' . $exception->getMessage(), 0, $exception);
+            throw new RuntimeException(
+                'The messages could not be forgotten: ' . $exception->getMessage(),
+                0,
+                $exception,
+            );
         }
     }
 
@@ -92,11 +109,13 @@ final readonly class PostgresReceivedMessages implements ReceivedMessages, Recen
             $messages = [];
             foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
                 $row = is_array($row) ? $row : [];
-                $messages[] = new AnnouncedMessage(
-                    is_string($row['id'] ?? null) ? $row['id'] : throw new RuntimeException('A stored message has no id'),
-                    Times::read($row['received_at'] ?? null) ?? throw new RuntimeException('A stored message has no time'),
-                    Times::read($row['announced_at'] ?? null) ?? throw new RuntimeException('A stored message has no time'),
-                );
+                $id = $row['id'] ?? null;
+                $receivedAt = Times::read($row['received_at'] ?? null);
+                $announcedAt = Times::read($row['announced_at'] ?? null);
+                if (!is_string($id) || $receivedAt === null || $announcedAt === null) {
+                    throw new RuntimeException('A stored message has no id or no times');
+                }
+                $messages[] = new AnnouncedMessage($id, $receivedAt, $announcedAt);
             }
 
             return $messages;

@@ -11,6 +11,8 @@ use Behat\Step\Then;
 use Turnout\Pipeline\BrokenPipe;
 use Webmozart\Assert\Assert;
 
+use function Safe\json_encode;
+
 /** The steps of the ReadNewMail use case (features/read_new_mail.feature); its When is shared (MailboxContext). */
 final class ReadNewMailContext implements Context
 {
@@ -23,19 +25,22 @@ final class ReadNewMailContext implements Context
     #[Then('the announcement of :id says:')]
     public function theAnnouncementSays(string $id, TableNode $table): void
     {
-        $announced = array_values(array_filter($this->received->announced, static fn (array $a): bool => ($a['id'] ?? null) === $id));
+        $announced = array_values(array_filter(
+            $this->received->announced,
+            static fn (array $a): bool => ($a['id'] ?? null) === $id,
+        ));
         Assert::count($announced, 1);
         $data = $announced[0];
-        $expected = $table->getRowsHash();
+        $expected = MailboxContext::rows($table);
         $from = is_array($data['from'] ?? null) ? $data['from'] : [];
         $attachments = is_array($data['attachments'] ?? null) ? $data['attachments'] : [];
-        Assert::same($from['address'] ?? null, $expected['from']);
-        Assert::same($from['name'] ?? null, $expected['sender name']);
-        Assert::same($data['subject'] ?? null, $expected['subject']);
-        Assert::same($data['labels'] ?? null, MailboxContext::list((string) $expected['labels']));
+        Assert::same($from['address'] ?? null, $expected['from'] ?? null);
+        Assert::same($from['name'] ?? null, $expected['sender name'] ?? null);
+        Assert::same($data['subject'] ?? null, $expected['subject'] ?? null);
+        Assert::same($data['labels'] ?? null, MailboxContext::list($expected['labels'] ?? ''));
         Assert::same(
             array_map(static fn (mixed $a): mixed => is_array($a) ? $a['name'] ?? null : null, $attachments),
-            MailboxContext::list((string) $expected['attachments']),
+            MailboxContext::list($expected['attachments'] ?? ''),
         );
     }
 
@@ -46,7 +51,7 @@ final class ReadNewMailContext implements Context
         foreach ($this->received->announced as $data) {
             Assert::keyNotExists($data, 'text');
             Assert::keyNotExists($data, 'body');
-            Assert::notContains((string) json_encode($data), 'Pay by Friday');
+            Assert::notContains(json_encode($data), 'Pay by Friday');
         }
     }
 

@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Tests\Architecture;
 
-use App\Application\ListNotes\ReadModel\ListedNotes;
-use App\Application\ListNotes\ReadModel\NotePage;
+use App\Application\ShowStatus\ReadModel\AnnouncedMessage;
+use App\Application\ShowStatus\ReadModel\RecentMessages;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
+use JsonException;
 use PDO;
 use PDOException;
 use PHPat\Selector\Selector;
@@ -56,8 +57,11 @@ final class Layers
                 Selector::inNamespace('App\Application'),
                 Selector::inNamespace('Turnout\Pipeline'),
                 Selector::inNamespace('Tkotosz\NoThrow'),
+                Selector::inNamespace('Safe'),
                 Selector::classname(RuntimeException::class),
                 Selector::classname(DateTimeImmutable::class),
+                // an attachment's month, in UTC
+                Selector::classname(DateTimeZone::class),
                 // the time, from the clock the container gives
                 Selector::classname(ClockInterface::class),
             )
@@ -74,8 +78,15 @@ final class Layers
                 Selector::inNamespace('App\Domain'),
                 Selector::inNamespace('App\Infrastructure'),
                 // the read models they implement, each listed
-                Selector::classname(ListedNotes::class),
-                Selector::classname(NotePage::class),
+                Selector::classname(RecentMessages::class),
+                Selector::classname(AnnouncedMessage::class),
+                // Gmail and Google's keys over HTTP, the token from personal-hub's connections, the
+                // push's signature (JWT), the MIME message sent
+                Selector::inNamespace('Symfony\Contracts\HttpClient'),
+                Selector::inNamespace('PersonalHub\Sdk\Connections'),
+                Selector::inNamespace('Firebase\JWT'),
+                Selector::inNamespace('Symfony\Component\Mime'),
+                Selector::classname(JsonException::class),
                 // the database, the events it records with a change, the request's correlation id
                 Selector::classname(PDO::class),
                 Selector::classname(PDOException::class),
