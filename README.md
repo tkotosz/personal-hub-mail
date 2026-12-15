@@ -108,6 +108,31 @@ make deploy    # the latest main commit to the server, once its image is on Dock
 Locally Gmail's push is not set up: the watch says `NOT_CONFIGURED`. In personal-hub,
 `make contract-verify` checks it with the other services.
 
+## Failed runs
+
+A run where a step threw (a request, Gmail's push included, a command, a use case run from a
+resolver, the event handler or the worker) is kept as a file in `var/traces/`, on the volume
+`mail-traces` (`compose.yaml`; it lasts across deploys, in `/opt/services/mail` on the server too).
+Only the failed runs, without values (nothing of a message is kept): what ran, on which rail, how
+long, and what threw where. At most 200 a pipeline, the oldest removed first. The tests keep none.
+
+The log line of a step that threw names its run (`runId` beside `traceId`); so does its span in
+the monitoring (`turnout.run_id`): every run and each of its stages is a span
+(`tkotosz/turnout-opentelemetry`), nested in the request's or the event's span. The run's file is
+`var/traces/<pipeline>/<runId>.json`, its pipeline's document in `var/traces/_pipelines/`.
+
+To replay one, copy the pipeline's folder and `_pipelines/` from the server (personal-hub's
+`bin/run-fetch <service> <run id>` copies them into its `var/runs/<service>/`), then, here, on
+the host:
+
+```sh
+vendor/bin/turnout view --traces ../personal-hub/var/runs/mail   # on boards, in the browser
+vendor/bin/turnout run <run id> --traces ../personal-hub/var/runs/mail   # as text
+```
+
+Locally (`make up`) the runs stay in the local volume: `docker compose --env-file .env.docker exec
+mail vendor/bin/turnout runs --failed`.
+
 ## Layout and tests
 
 As the Turnout skeleton (see `AGENTS.md`): `src/Domain/` (the mailbox, messages, the Gmail and
@@ -118,5 +143,5 @@ files service), and the ways in: `src/Presentation/Http/` (GraphQL, the push end
 `src/Presentation/Cli/` (`db:migrate`, `worker:run`) and `src/Presentation/Events/`. Tests:
 `features/` (Behat: the rules, with a stand-in Gmail), `tests/Unit/`, `tests/Ports/`,
 `tests/Contract/` (in memory and PostgreSQL), `tests/Adapters/` (the Gmail, push and files
-adapters against the services' documented answers), `tests/EndToEnd/`. Every message, address
-and key in them is made up.
+adapters against the services' documented answers), `tests/EndToEnd/`; the layers and the
+conventions in `tests/Architecture/`. Every message, address and key in them is made up.
