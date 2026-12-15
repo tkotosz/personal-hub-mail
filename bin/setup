@@ -10,4 +10,7 @@ if [ ! -f "$platform/bin/add-service" ]; then
 fi
 if [ -f .env.docker ]; then exit 0; fi
 cp .env.docker.example .env.docker
+# the platform's public API address, for the push route
+api_host=$(sed -n 's/^API_HOST=//p' "$platform/.env")
+sed -i "s|^API_HOST=.*|API_HOST=$api_host|" .env.docker
 "$platform/bin/add-service" mail "$PWD/.env.docker"

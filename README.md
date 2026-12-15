@@ -1,59 +1,122 @@
 # mail
 
-A [personal-hub](https://github.com/tkotosz/personal-hub) service built with the
-[Turnout](https://turnout.readthedocs.io/) framework. It meets the platform's service contract
-(personal-hub `docs/architecture.md`, section 7) and is the template new Turnout services are
-made from: copy it, run `bin/rename <name>`, replace the example.
+The [personal-hub](https://github.com/tkotosz/personal-hub) app for the owner's Gmail. When new
+mail arrives, Gmail tells the hub within seconds (Gmail's push, no polling), and mail announces
+each new message once as the event `mail.message.received`, so the owner's automations rules can
+react ("when an electricity bill arrives, put its PDF into the bills import folder"). It also
+reads a message, saves an attachment to the hub's files, and sends mail from the owner's Gmail.
+Headless: Claude's tools `mail_*` and the admin app's Mail screen. Built with the
+[Turnout](https://turnout.readthedocs.io/) framework.
 
-- **Admin GraphQL** at `/graphql/admin`: a Federation v2 subgraph (`schema/admin.graphql`,
-  tkotosz/graphql-federation), each field resolved by running a use case.
-- **Events** as CloudEvents on the `events` exchange: recorded in an outbox table in the change's
-  transaction, sent by the worker; the events it listens to taken from its own queue and handled
-  once each (tkotosz/cloudevents-outbox, `Pdo\` and `Amqp\`).
-- `GET /health`, `GET /metrics` (Prometheus text, `mail_…`), `GET /mcp-tools/admin.graphql`
-  (its tools for Claude).
-- **Logs** as JSON lines on the error output with `service`, `correlationId`, `traceId`; the
-  correlation id from the gateway's `x-correlation-id` (a PSR-15 middleware); **traces** through
-  OpenTelemetry's PSR-15 and PDO instrumentation, continued by the event consumer.
-- **Migrations** (`migrations/*.sql`, `Turnout\Database\Migrations`) in the `-migrate`
-  container, which also declares the service's queue.
+## How new mail is found
 
-The example: a note written through GraphQL (`createMailNote`) is kept and announced
-(`mail.note.created`); the service's own consumer takes that event from its queue and marks
-the note acknowledged (`acknowledgedAt`), once.
+1. A **watch** (`users.watch`) makes Gmail publish every change of the mailbox to a Google Cloud
+   Pub/Sub topic. Gmail ends a watch after 7 days: the worker renews it daily, and starts it at
+   once when Gmail is granted to mail (connections' `connections.grant.given`) or the owner asks
+   (`renewMailWatch`).
+2. A Pub/Sub **push subscription** POSTs each change to `https://<API_HOST>/hooks/gmail`, signed
+   with an OpenID Connect token of a service account. mail checks the signature against Google's
+   keys, the audience (that URL), the service account and that its address is verified, keeps the
+   newest point of the mailbox's history it names, and answers 204 at once. Anything else is 401.
+3. The **worker** then reads the history since the last point read (`users.history.list`,
+   `messageAdded`) and announces each new message once. New mail is anything added that is no
+   draft, nothing the owner sent (mail to the owner's own address too), no spam, nothing in the
+   trash and no chat; mail a Gmail filter archives counts. Gmail filters stay the owner's way to
+   sort mail: a filter labels the bills, a rule checks the label.
+4. **Nothing is lost:** each push makes the worker read everything since the last point, so a
+   dropped push is picked up by the next one, and every watch renewal reads once more (a dropped
+   last push waits at most a day). When Gmail no longer has the history (it keeps about a week),
+   the mail received since the last read is searched instead (`messages.list`) and the gap counted.
+5. Without a connection, or when Gmail does not answer, the problem is kept (`mailStatus`) and
+   the next read waits a minute; a failed watch is tried again after an hour.
+
+mail keeps no copy of a message: only the mailbox's state (history point, watch, last problem)
+and the ids of the messages announced, for 30 days.
+
+## The event
+
+`mail.message.received`, `subject` = Gmail's message id, `data`:
+
+```json
+{
+  "id": "18c1f2a3b4c5d6e7",
+  "threadId": "18c1f2a3b4c5d6e7",
+  "from": { "address": "billing@example.org", "name": "Example Energy" },
+  "to": [{ "address": "owner@example.org", "name": null }],
+  "subject": "Your December bill",
+  "receivedAt": "2026-12-15T08:00:00.000Z",
+  "labels": ["INBOX", "Bills"],
+  "attachments": [{ "name": "bill.pdf", "mimeType": "application/pdf", "size": 48213 }]
+}
+```
+
+More than the hub's usual thin event, so a rule's `check` can test sender, subject and labels
+without a call first; the body is never in the event (`mail_get` reads it).
+
+## Tools and API
+
+- `mail_status` (`mailStatus`): the problem, the watch and its expiry, the last push and read,
+  gaps, the messages announced last.
+- `mail_get` (`mailMessage`): a message's headers, labels, attachments and plain-text body.
+- `mail_save_attachment` (`saveMailAttachment`): an attachment to
+  `mail/attachments/<yyyy-mm>/<message id>/<name>` in the hub's files; saving it again gives the
+  same file. A rule moves it on with `files_move`.
+- `mail_send` (`sendMail`), marked `confirm: "always"`: mail to 1 to 20 addresses, a subject, plain
+  text, files from `mail/` attached (at most 10, 18 MB in all). Notifying the owner is the
+  notifier's job, not this.
+- `renewMailWatch`: the watch now (the Mail screen's button).
+
+## Gmail's push
+
+Once per Google Cloud project, the one whose OAuth client the Gmail connection uses (the watch's
+topic must be in that project). With `gcloud`, `<project>` and `<api host>` filled in:
+
+```sh
+gcloud services enable gmail.googleapis.com pubsub.googleapis.com --project <project>
+gcloud pubsub topics create gmail-push --project <project>
+gcloud pubsub topics add-iam-policy-binding gmail-push --project <project> \
+  --member=serviceAccount:gmail-api-push@system.gserviceaccount.com --role=roles/pubsub.publisher
+gcloud iam service-accounts create gmail-push-sender --project <project> \
+  --display-name="Signs Gmail push deliveries to the hub"
+gcloud pubsub subscriptions create gmail-push-hub --project <project> --topic gmail-push \
+  --push-endpoint=https://<api host>/hooks/gmail \
+  --push-auth-service-account=gmail-push-sender@<project>.iam.gserviceaccount.com \
+  --push-auth-token-audience=https://<api host>/hooks/gmail \
+  --expiration-period=never --ack-deadline=10
+```
+
+Then `~/.config/personal-hub/mail-push.env` (private, never in git) holds
+`MAIL_PUBSUB_TOPIC=projects/<project>/topics/gmail-push` and
+`MAIL_PUSH_SENDER=gmail-push-sender@<project>.iam.gserviceaccount.com`; `make deploy` writes them
+into the server's `.env`. The connection: on the admin app's Connections screen, a connection
+"Gmail" of the provider `gmail` (`public/connections.yaml`) with a client of the same project,
+both scopes (`gmail.readonly`, `gmail.send`), granted to mail. Use stays well inside Pub/Sub's
+free 10 GiB a month.
 
 ## Running it
 
 personal-hub runs beside it (`../personal-hub`, `make up` there):
 
 ```sh
-make up        # .env.docker with its database and broker user (bin/add-service), build, start, compose the schemas
-make test      # Behat and PHPUnit in a container (the contract tests on the service's own database)
+make up        # .env.docker with its database, broker user and token (bin/add-service), build, start, compose the schemas
+make test      # Behat and PHPUnit in containers, with a PostgreSQL of its own (ports 59300-59399)
 make lint      # PHPStan (level max, the layers) and PHPCS
 make down
+make deploy    # the latest main commit to the server, once its image is on Docker Hub
 ```
 
-In personal-hub, `make contract-verify` checks it with the other services.
-
-## A new service from it
-
-```sh
-cp -r personal-hub-turnout-mail personal-hub-<name> && cd personal-hub-<name>
-rm -rf .git .env.docker vendor var && git init -b main
-bin/rename <name>                 # every mail / Mail in the files
-composer update --lock            # the package's new name in composer.lock
-make up && make test && make lint
-```
-
-Then replace the example with the service's own: `src/Domain`, `src/Application`,
-`migrations/001-notes.sql`, `schema/admin.graphql`, `mcp-tools/admin.graphql`,
-`src/Presentation/Events/Subscriptions.php` and `HandleEvent`, the labels
-`personal-hub.events.*` in `compose.yaml`, `features/` and `tests/`.
+Locally Gmail's push is not set up: the watch says `NOT_CONFIGURED`. In personal-hub,
+`make contract-verify` checks it with the other services.
 
 ## Layout and tests
 
-As the Turnout skeleton (see `AGENTS.md`): `src/Domain/`, `src/Application/<UseCase>/`,
-`src/Infrastructure/` (PostgreSQL, in memory), and the ways in: `src/Presentation/Http/`,
-`src/Presentation/Cli/` (`db:migrate`, `worker:run`) and `src/Presentation/Events/`. The five
-kinds of tests, one example of each: `features/` (Behat), `tests/Unit/`, `tests/Ports/`,
-`tests/Contract/` (in memory and PostgreSQL), `tests/EndToEnd/`.
+As the Turnout skeleton (see `AGENTS.md`): `src/Domain/` (the mailbox, messages, the Gmail and
+files interfaces), `src/Application/<UseCase>/` (`TakePush`, `ReadNewMail`, `WatchMailbox`,
+`GetMessage`, `SaveAttachment`, `SendMail`, `ShowStatus`, `ForgetAnnounced`),
+`src/Infrastructure/` (PostgreSQL, in memory, Gmail's REST API, Google's push signature, the
+files service), and the ways in: `src/Presentation/Http/` (GraphQL, the push endpoint),
+`src/Presentation/Cli/` (`db:migrate`, `worker:run`) and `src/Presentation/Events/`. Tests:
+`features/` (Behat: the rules, with a stand-in Gmail), `tests/Unit/`, `tests/Ports/`,
+`tests/Contract/` (in memory and PostgreSQL), `tests/Adapters/` (the Gmail, push and files
+adapters against the services' documented answers), `tests/EndToEnd/`. Every message, address
+and key in them is made up.

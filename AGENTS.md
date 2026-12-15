@@ -1,4 +1,4 @@
-# A personal-hub service built with Turnout
+# mail: a personal-hub app built with Turnout
 
 See `README.md` for how it is laid out, run and checked. It meets personal-hub's service contract
 (`../personal-hub/docs/architecture.md`, section 7, and `contract/`); `make contract-verify` in
@@ -9,9 +9,15 @@ image has the PHP extensions the service needs (amqp, pdo_pgsql, opentelemetry).
   running use cases; expected problems as `userErrors`, a `BrokenPipe` as a GraphQL error),
   `src/Presentation/Http/Operations/` (health, metrics, tool file), `src/Presentation/Events/`
   (the queue's bindings and the handler: one use case per event type, deduplicated by event id),
-  `src/Presentation/Cli/` (`db:migrate`, `worker:run`), `config/services.php` (database, broker,
-  outbox, logger). A change that records an event records it through `EventRecorder` inside the
-  change's own transaction (`PostgresNotes::add()`).
+  `src/Presentation/Cli/` (`db:migrate`, `worker:run`: the reads after each push, the daily watch,
+  the purge), `config/services.php` (database, broker, outbox, logger, Gmail, Google's push
+  signature, files). `mail.message.received` is recorded with the message's id in one
+  transaction (`PostgresReceivedMessages`), the one open on the connection, if any.
+- Gmail is reached only through `src/Domain/Gmail.php` (`HttpGmail`, the token from personal-hub's
+  connections service); the application tests use `tests/Doubles/StandInGmail.php`. A change to
+  what counts as new mail (`src/Domain/NewMail.php`) changes `features/read_new_mail.feature` and
+  the README.
+- Nothing of the owner's mail is logged, kept or put in a test: tests use made-up messages.
 - The labels in `compose.yaml` describe the service to the platform (personal-hub
   `contract/labels.md`): keep `personal-hub.events.publishes` / `.consumes` in step with what the
   code records and with `Subscriptions`.

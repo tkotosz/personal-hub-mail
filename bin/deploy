@@ -9,12 +9,17 @@
 # DRY_RUN=1 bin/deploy prints what would run on the server instead of running it.
 #
 # The settings live in /opt/services/mail/.env on the server: bin/add-service writes
-# DATABASE_URL, MESSAGE_BROKER_URL, SERVICE_TOKEN and (--acts-for-owner) OWNER_TOKEN on the first
-# deploy; PLATFORM_DIR points compose.yaml's catalog mount at /opt/personal-hub/var/catalog.
+# DATABASE_URL, MESSAGE_BROKER_URL and SERVICE_TOKEN on the first deploy. Gmail's push settings
+# (API_HOST, MAIL_PUBSUB_TOPIC, MAIL_PUSH_SENDER) are written there whenever they changed: API_HOST
+# from the platform's DOMAIN, the other two from ~/.config/personal-hub/mail-push.env (private:
+# they name the Google Cloud project; README "Gmail's push").
 set -eu
 cd "$(dirname "$0")/.."
 platform=${PLATFORM_DIR:-../personal-hub}
 . "$platform/.env.production"
+push_env="$HOME/.config/personal-hub/mail-push.env"
+if [ ! -f "$push_env" ]; then echo "$push_env is missing (README \"Gmail's push\")" >&2; exit 1; fi
+. "$push_env"
 name=mail
 if [ -n "${DRY_RUN:-}" ]; then
   ssh_() { printf '\n--- on the server (deploy@%s):\n%s\n' "$SERVER_IP" "$*"; cat >/dev/null; }
@@ -46,13 +51,15 @@ done
 ssh_ "set -e; mkdir -p /opt/services/$name
   if [ ! -f /opt/services/$name/.env ]; then
     umask 077
-    printf '%s\n' 'IMAGE_NAME_PREFIX=tkotosz/personal-hub-' 'IMAGE_TAG=' 'PLATFORM_DIR=/opt/personal-hub' > /opt/services/$name/.env
-    /opt/personal-hub/bin/add-service $name /opt/services/$name/.env --acts-for-owner
-  fi" </dev/null
-
-# The catalog folder compose.yaml mounts, made by the deploy user before the first start (Docker
-# would make it as root, and bin/compose-schema could not write into it).
-ssh_ "mkdir -p /opt/personal-hub/var/catalog/tools" </dev/null
+    printf '%s\n' 'IMAGE_NAME_PREFIX=tkotosz/personal-hub-' 'IMAGE_TAG=' > /opt/services/$name/.env
+    /opt/personal-hub/bin/add-service $name /opt/services/$name/.env
+  fi
+  cd /opt/services/$name
+  for setting in 'API_HOST=api.$DOMAIN' 'MAIL_PUBSUB_TOPIC=$MAIL_PUBSUB_TOPIC' 'MAIL_PUSH_SENDER=$MAIL_PUSH_SENDER'; do
+    key=\${setting%%=*}
+    sed -i \"/^\$key=/d\" .env
+    printf '%s\n' \"\$setting\" >> .env
+  done" </dev/null
 
 git show "$commit:compose.yaml" | ssh_ "cat > /opt/services/$name/compose.yaml"
 ssh_ "set -e; cd /opt/services/$name

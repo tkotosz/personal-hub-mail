@@ -1,5 +1,6 @@
 # The service's containers. They join the platform's network (personal-hub must be running),
-# where the gateways reach `mail:8080` and the collector reads its logs and metrics.
+# where the gateways reach `mail:8080` and the collector reads its logs and metrics; the proxy
+# routes Gmail's push to it (the labels below).
 name: personal-hub-mail
 
 x-logging: &logging
@@ -9,9 +10,19 @@ x-logging: &logging
 x-environment: &environment
   APP_ENV: prod
   SERVICE_NAME: mail
-  # From the platform's bin/add-service (written into .env.docker).
+  # From the platform's bin/add-service (written into .env.docker, .env on the server).
   DATABASE_URL: ${DATABASE_URL}
   MESSAGE_BROKER_URL: ${MESSAGE_BROKER_URL}
+  # Its identity at connections (the Gmail token) and files (attachments, mail/).
+  SERVICE_TOKEN: ${SERVICE_TOKEN}
+  CONNECTIONS_URL: ${CONNECTIONS_URL:-http://connections:8080}
+  FILES_URL: ${FILES_URL:-http://files:8080}
+  # Gmail's push (README "Gmail's push"): the Pub/Sub topic the watch announces to, and the
+  # service account that signs each push to https://<API_HOST>/hooks/gmail. Empty where the push
+  # is not set up: no watch, every push refused.
+  MAIL_PUBSUB_TOPIC: ${MAIL_PUBSUB_TOPIC:-}
+  MAIL_PUSH_SENDER: ${MAIL_PUSH_SENDER:-}
+  MAIL_PUSH_AUDIENCE: https://${API_HOST:-api.localhost}/hooks/gmail
   OTEL_PHP_AUTOLOAD_ENABLED: "true"
   OTEL_SERVICE_NAME: mail
   OTEL_TRACES_EXPORTER: otlp
@@ -43,21 +54,33 @@ services:
       personal-hub.subgraph.admin: http://mail:8080/graphql/admin
       # Its MCP tool files (GET /mcp-tools/<variant>.graphql), collected by the platform.
       personal-hub.mcp-tools: admin
+      # Its connections.yaml (public/connections.yaml): Gmail, whose token connections keeps.
+      personal-hub.connections: "true"
       # Its /metrics port, for the platform's collector.
       personal-hub.metrics: "8080"
       # The events it publishes and the patterns its queue is bound to (personal-hub
       # contract/labels.md; contract-verify compares the second with the broker's bindings,
-      # src/Presentation/Events/Subscriptions.php). An outside service it talks to directly would
-      # go in personal-hub.external (ids from contract/labels.md); the mail talks to none.
-      personal-hub.events.publishes: mail.note.created
-      personal-hub.events.consumes: mail.note.created
-      personal-hub.description: The template of personal-hub services built with Turnout
+      # src/Presentation/Events/Subscriptions.php).
+      personal-hub.events.publishes: mail.message.received
+      personal-hub.events.consumes: connections.grant.given, connections.connection.connected
+      personal-hub.external: gmail
+      personal-hub.description: "The owner's Gmail: new mail as events (Gmail's push), attachments, sending"
+      # Gmail's push from Google Pub/Sub, on the public API address, POST only: no login (Pub/Sub
+      # signs each push; mail checks the signature and answers 401 to anything else).
+      traefik.enable: "true"
+      traefik.http.routers.mail-push.rule: Host(`${API_HOST:-api.localhost}`) && Path(`/hooks/gmail`) && Method(`POST`)
+      traefik.http.routers.mail-push.middlewares: mail-push-rate-limit
+      traefik.http.middlewares.mail-push-rate-limit.ratelimit.average: "10"
+      traefik.http.middlewares.mail-push-rate-limit.ratelimit.burst: "50"
+      traefik.http.routers.mail-push.service: mail
+      traefik.http.services.mail.loadbalancer.server.port: "8080"
     depends_on:
       mail-migrate: { condition: service_completed_successfully }
     tmpfs: [/tmp]
     logging: *logging
 
-  # Sends outbox events to the broker, consumes the events it listens to, runs scheduled jobs.
+  # Sends outbox events to the broker, takes connections' events (Gmail granted: watch at once),
+  # reads the history after each push, renews the watch daily, forgets old message ids.
   mail-worker:
     restart: unless-stopped
     image: ${IMAGE_NAME_PREFIX:-personal-hub/}mail:${IMAGE_TAG:-latest}
@@ -70,20 +93,6 @@ services:
     depends_on:
       mail-migrate: { condition: service_completed_successfully }
     tmpfs: [/tmp]
-    logging: *logging
-
-  # One-off: tests and static analysis against the mounted source (make test / make lint).
-  mail-dev:
-    build: { context: ., target: dev }
-    image: personal-hub/mail-dev
-    profiles: [tools]
-    user: ${HOST_UID:-1000}:${HOST_GID:-1000}
-    environment:
-      <<: *environment
-      APP_ENV: test
-      COMPOSER_HOME: /tmp/composer
-    volumes:
-      - .:/app
     logging: *logging
 
 networks:
