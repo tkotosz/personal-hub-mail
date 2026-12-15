@@ -1,0 +1,50 @@
+extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@shareable"])
+
+"Point in time, UTC, ISO 8601 with milliseconds."
+scalar DateTime
+
+"A note: the example of a service made from the mail (replace it with the service's own data)."
+type MailNote {
+  id: ID!
+  text: String!
+  createdAt: DateTime!
+  "When the service's own event consumer handled the note's mail.note.created event; null until then."
+  acknowledgedAt: DateTime
+}
+
+type MailNoteConnection {
+  nodes: [MailNote!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type PageInfo @shareable {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type UserError @shareable {
+  path: [String!]
+  code: String!
+  message: String!
+}
+
+type MailNotePayload {
+  note: MailNote
+  userErrors: [UserError!]!
+}
+
+input CreateMailNoteInput {
+  "1 to 500 characters, not only spaces."
+  text: String!
+}
+
+type Query {
+  "Newest first."
+  mailNotes(first: Int = 20, after: String): MailNoteConnection!
+}
+
+type Mutation {
+  "Writes a note and announces it (mail.note.created)."
+  createMailNote(input: CreateMailNoteInput!): MailNotePayload!
+}

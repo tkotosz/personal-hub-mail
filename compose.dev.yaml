@@ -1,0 +1,31 @@
+# Standalone checks, without the platform (make test, make lint): its own Compose project, a
+# PostgreSQL of its own, and the dev image with the source mounted. Ports 59300-59399.
+name: personal-hub-mail-dev
+
+services:
+  database:
+    image: postgres:18.7-alpine
+    environment: { POSTGRES_USER: mail, POSTGRES_PASSWORD: mail, POSTGRES_DB: mail }
+    ports: ["127.0.0.1:59301:5432"]
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U mail
+      interval: 2s
+      retries: 30
+
+  # Tests and static analysis against the mounted source.
+  mail-dev:
+    build: { context: ., target: dev }
+    image: personal-hub/mail-dev
+    user: ${HOST_UID:-1000}:${HOST_GID:-1000}
+    environment:
+      APP_ENV: test
+      COMPOSER_HOME: /tmp/composer
+      OTEL_PHP_AUTOLOAD_ENABLED: "false"
+      # the contract tests' PostgreSQL (each case in a schema of its own)
+      TEST_DATABASE_URL: postgresql://mail:mail@database:5432/mail
+    volumes:
+      - .:/app
+    depends_on:
+      database: { condition: service_healthy }
+    profiles: [tools]
