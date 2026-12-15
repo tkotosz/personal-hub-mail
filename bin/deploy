@@ -10,9 +10,9 @@
 #
 # The settings live in /opt/services/mail/.env on the server: bin/add-service writes
 # DATABASE_URL, MESSAGE_BROKER_URL and SERVICE_TOKEN on the first deploy. Gmail's push settings
-# (API_HOST, MAIL_PUBSUB_TOPIC, MAIL_PUSH_SENDER) are written there whenever they changed: API_HOST
-# from the platform's DOMAIN, the other two from ~/.config/personal-hub/mail-push.env (private:
-# they name the Google Cloud project; README "Gmail's push").
+# (API_HOST, MAIL_PUBSUB_TOPIC, MAIL_PUSH_SENDER) are written there on every deploy: API_HOST
+# from the platform's .env on the server, the other two from ~/.config/personal-hub/mail-push.env
+# (private: they name the Google Cloud project; README "Gmail's push").
 set -eu
 cd "$(dirname "$0")/.."
 platform=${PLATFORM_DIR:-../personal-hub}
@@ -55,7 +55,8 @@ ssh_ "set -e; mkdir -p /opt/services/$name
     /opt/personal-hub/bin/add-service $name /opt/services/$name/.env
   fi
   cd /opt/services/$name
-  for setting in 'API_HOST=api.$DOMAIN' 'MAIL_PUBSUB_TOPIC=$MAIL_PUBSUB_TOPIC' 'MAIL_PUSH_SENDER=$MAIL_PUSH_SENDER'; do
+  api_host=\$(sed -n 's/^API_HOST=//p' /opt/personal-hub/.env)
+  for setting in \"API_HOST=\$api_host\" 'MAIL_PUBSUB_TOPIC=$MAIL_PUBSUB_TOPIC' 'MAIL_PUSH_SENDER=$MAIL_PUSH_SENDER'; do
     key=\${setting%%=*}
     sed -i \"/^\$key=/d\" .env
     printf '%s\n' \"\$setting\" >> .env
