@@ -4,10 +4,20 @@ declare(strict_types=1);
 
 namespace App\Tests;
 
-use App\Application\ListNotes\ReadModel\ListedNotes;
-use App\Domain\Notes;
-use App\Infrastructure\InMemory\InMemoryNotes;
+use App\Application\ShowStatus\ReadModel\RecentMessages;
+use App\Domain\Files;
+use App\Domain\Gmail;
+use App\Domain\MailboxState;
+use App\Domain\PushSender;
+use App\Domain\ReceivedMessages;
+use App\Infrastructure\InMemory\InMemoryMailbox;
+use App\Infrastructure\InMemory\InMemoryReceivedMessages;
+use App\Tests\Doubles\SettableClock;
+use App\Tests\Doubles\StandInFiles;
+use App\Tests\Doubles\StandInGmail;
+use App\Tests\Doubles\StandInPushSender;
 use PDO;
+use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Tkotosz\Container\Container;
@@ -15,10 +25,10 @@ use Turnout\Kernel;
 
 /**
  * The application's own container (config/services.php, as the kernel boots it) with the in-memory
- * notes in place of PostgreSQL, and an SQLite database in memory with the service's tables for what
- * reads the database directly (health, metrics): what the application tests (Behat calls
- * `create()` for each scenario, behat.php), the port tests and the end-to-end tests run on. No
- * broker: nothing here sends or takes events.
+ * stores in place of PostgreSQL, stand-ins for Gmail, the files service and Google's signature
+ * check, a clock the tests move, and an SQLite database in memory with the tables health and
+ * metrics read: what the application tests (Behat calls `create()` for each scenario, behat.php),
+ * the port tests and the end-to-end tests run on. No broker: nothing here sends or takes events.
  */
 final class TestContainer
 {
@@ -35,12 +45,25 @@ final class TestContainer
     /** @param array<string, string|object|null> $services */
     public static function kernel(array $services = []): Kernel
     {
-        $notes = new InMemoryNotes();
+        $clock = new SettableClock();
+        $mailbox = new InMemoryMailbox();
+        $received = new InMemoryReceivedMessages();
+        $gmail = new StandInGmail($clock);
+        $files = new StandInFiles();
 
         return Kernel::boot(dirname(__DIR__), [
-            InMemoryNotes::class => $notes,
-            Notes::class => $notes,
-            ListedNotes::class => $notes,
+            SettableClock::class => $clock,
+            ClockInterface::class => $clock,
+            InMemoryMailbox::class => $mailbox,
+            MailboxState::class => $mailbox,
+            InMemoryReceivedMessages::class => $received,
+            ReceivedMessages::class => $received,
+            RecentMessages::class => $received,
+            StandInGmail::class => $gmail,
+            Gmail::class => $gmail,
+            StandInFiles::class => $files,
+            Files::class => $files,
+            PushSender::class => new StandInPushSender(),
             PDO::class => self::database(),
             // what the service logs, kept out of the tests' output
             LoggerInterface::class => new NullLogger(),
@@ -52,7 +75,8 @@ final class TestContainer
     public static function database(): PDO
     {
         $pdo = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        $pdo->exec('CREATE TABLE notes (id TEXT PRIMARY KEY)');
+        $pdo->exec('CREATE TABLE mailbox (id INTEGER PRIMARY KEY, watch_expires_at TEXT)');
+        $pdo->exec('CREATE TABLE received_messages (id TEXT PRIMARY KEY)');
         $pdo->exec('CREATE TABLE outbox (id TEXT PRIMARY KEY)');
 
         return $pdo;

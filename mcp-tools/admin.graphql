@@ -1,19 +1,34 @@
 # The service's tools for Claude (personal-hub contract/mcp-tools.md): one named operation per
 # tool; inputs come from the variables, descriptions from the directive and the schema.
 
-query MailListNotes($first: Int = 20, $after: String)
-@mcpTool(name: "mail_list_notes", description: "Lists the example's notes, newest first. Page with `after` = the previous page's endCursor.") {
-  mailNotes(first: $first, after: $after) {
-    nodes { id text createdAt acknowledgedAt }
-    pageInfo { hasNextPage endCursor }
-    totalCount
+query MailStatus
+@mcpTool(name: "mail_status", description: "Whether the hub hears about the owner's new Gmail mail: problem (null when fine; NOT_GRANTED/NOT_CONNECTED/FAILING mean the owner connects or grants Gmail on the admin app's Connections screen), the watch and its expiry, the last announcement and read, gaps, and the messages announced last (read one with mail_get).") {
+  mailStatus {
+    problem problemAt watchedAt watchExpiresAt lastNotificationAt lastReadAt gaps lastGapAt
+    recentMessages { messageId receivedAt announcedAt gmailUrl }
   }
 }
 
-mutation MailCreateNote($text: String!)
-@mcpTool(name: "mail_create_note", description: "Writes a note (1 to 500 characters). userErrors explains a refused text.") {
-  createMailNote(input: { text: $text }) {
-    note { id text createdAt }
+query MailGet($messageId: String!)
+@mcpTool(name: "mail_get", description: "Reads one message of the owner's Gmail by its Gmail message id (from a mail.message.received event or mail_status): sender, recipients, subject, labels, the attachments' names, and the plain-text body. Null when there is no such message.") {
+  mailMessage(messageId: $messageId) {
+    messageId threadId from { address name } to { address name } subject receivedAt labels
+    attachments { name mimeType size } text gmailUrl
+  }
+}
+
+mutation MailSaveAttachment($messageId: String!, $name: String!)
+@mcpTool(name: "mail_save_attachment", description: "Writes an attachment of a Gmail message (its file name as mail_get lists it) to the hub's files, under mail/attachments/<yyyy-mm>/<message id>/. Gives the file's id and path; move it on with files_move. Saving it again gives the same file.") {
+  saveMailAttachment(input: { messageId: $messageId, name: $name }) {
+    fileId path
+    userErrors { path code message }
+  }
+}
+
+mutation MailSend($to: [String!]!, $subject: String!, $text: String!, $attachments: [String!] = [])
+@mcpTool(name: "mail_send", confirm: "always", description: "Sends an email from the owner's Gmail to other people (it shows in Sent). to: 1 to 20 addresses; subject: one line; text: plain text; attachments: paths of files in the hub's files under mail/. It cannot be taken back: confirm the recipients and the text with the owner first. Not for notifying the owner (that is the notifier's job).") {
+  sendMail(input: { to: $to, subject: $subject, text: $text, attachments: $attachments }) {
+    messageId
     userErrors { path code message }
   }
 }

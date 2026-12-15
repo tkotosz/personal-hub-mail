@@ -2,11 +2,19 @@
 
 declare(strict_types=1);
 
-use App\Application\ListNotes\ReadModel\ListedNotes;
-use App\Domain\Notes;
+use App\Application\ShowStatus\ReadModel\RecentMessages;
+use App\Domain\Files;
+use App\Domain\Gmail;
+use App\Domain\MailboxState;
+use App\Domain\PushSender;
+use App\Domain\ReceivedMessages;
 use App\Infrastructure\Events\CorrelationIdExtension;
+use App\Infrastructure\Files\HttpFiles;
+use App\Infrastructure\Google\GooglePushSender;
+use App\Infrastructure\Google\HttpGmail;
 use App\Infrastructure\Postgres\Connection;
-use App\Infrastructure\Postgres\PostgresNotes;
+use App\Infrastructure\Postgres\PostgresMailbox;
+use App\Infrastructure\Postgres\PostgresReceivedMessages;
 use App\Presentation\Cli\Cli;
 use App\Presentation\Http\Api;
 use App\Presentation\Http\Middleware;
@@ -14,10 +22,13 @@ use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\StreamHandler;
 use Monolog\Level;
 use Monolog\Logger;
+use PersonalHub\Sdk\Connections\Connections;
 use PersonalHub\Sdk\Correlation\CorrelationId;
 use PersonalHub\Sdk\Logging\LogContext;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Tkotosz\CloudEventsOutbox\Amqp\AmqpUrl;
 use Tkotosz\CloudEventsOutbox\EventRecorder;
 use Tkotosz\CloudEventsOutbox\Pdo\Deduplication;
@@ -31,8 +42,9 @@ use Turnout\Environment;
 use Turnout\Http\Middlewares;
 
 // What autowiring can't handle: every other class is created from its constructor. The settings
-// come from environment variables (personal-hub's bin/add-service writes DATABASE_URL and
-// MESSAGE_BROKER_URL into .env.docker; compose.yaml passes them on).
+// come from environment variables (personal-hub's bin/add-service writes DATABASE_URL,
+// MESSAGE_BROKER_URL and SERVICE_TOKEN into .env.docker; compose.yaml passes them on, with
+// Gmail's push settings, which are empty where the push is not set up).
 
 // a setting the service cannot run without
 $required = static fn (Container $c, string $name): string => $c->get(Environment::class)->variable($name)
@@ -50,10 +62,37 @@ return [
         $required($c, 'MESSAGE_BROKER_URL'),
     ),
 
-    // the example's notes, kept and read in PostgreSQL
-    Notes::class => PostgresNotes::class,
-    ListedNotes::class => PostgresNotes::class,
+    // the mailbox's state and the messages announced, in PostgreSQL
+    MailboxState::class => PostgresMailbox::class,
+    ReceivedMessages::class => PostgresReceivedMessages::class,
+    RecentMessages::class => PostgresReceivedMessages::class,
     ClockInterface::class => SystemClock::class,
+    // the owner's Gmail with the token of the connection granted to mail (personal-hub's
+    // connections service), the Pub/Sub topic its watch announces to, and the push's sender
+    HttpClientInterface::class => static fn (): HttpClientInterface => HttpClient::create(),
+    Connections::class => static fn (Container $c): Connections => new Connections(
+        $c->get(HttpClientInterface::class),
+        $required($c, 'SERVICE_TOKEN'),
+        $c->get(ClockInterface::class),
+        $optional($c, 'CONNECTIONS_URL', 'http://connections:8080'),
+    ),
+    Gmail::class => static fn (Container $c): Gmail => new HttpGmail(
+        $c->get(HttpClientInterface::class),
+        $c->get(Connections::class),
+        $optional($c, 'MAIL_PUBSUB_TOPIC'),
+    ),
+    PushSender::class => static fn (Container $c): PushSender => new GooglePushSender(
+        $c->get(HttpClientInterface::class),
+        $optional($c, 'MAIL_PUSH_AUDIENCE'),
+        $optional($c, 'MAIL_PUSH_SENDER'),
+        GooglePushSender::GOOGLE_KEYS,
+    ),
+    // the hub's files, for attachments (mail's own folder, mail/)
+    Files::class => static fn (Container $c): Files => new HttpFiles(
+        $c->get(HttpClientInterface::class),
+        $required($c, 'SERVICE_TOKEN'),
+        $optional($c, 'FILES_URL', 'http://files:8080'),
+    ),
 
     // events: recorded in the outbox table in the change's transaction, with the trace and the
     // request's correlation id; handled once per event (Deduplication)

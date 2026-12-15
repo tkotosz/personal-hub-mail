@@ -5,10 +5,18 @@ declare(strict_types=1);
 namespace App\Presentation\Cli\Worker;
 
 use AMQPChannel;
+use App\Application\ForgetAnnounced\Data\PurgeRound;
+use App\Application\ForgetAnnounced\ForgetAnnounced;
+use App\Application\ReadNewMail\Data\ReadRound;
+use App\Application\ReadNewMail\ReadNewMail;
+use App\Application\WatchMailbox\Data\WatchRequest;
+use App\Application\WatchMailbox\WatchMailbox;
+use App\Domain\NotConnected;
 use App\Presentation\Events\HandleEvent;
 use App\Presentation\Events\Subscriptions;
 use Generator;
 use PDO;
+use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Throwable;
 use Tkotosz\CloudEventsOutbox\Amqp\AmqpConsumer;
@@ -18,14 +26,17 @@ use Turnout\Console\Outcome;
 use Turnout\Console\Tone;
 use Turnout\Pipeline\Ask;
 use Turnout\Pipeline\Effects;
+use Turnout\Pipeline\BrokenPipe;
 use Turnout\Pipeline\Stop;
+use Turnout\Pipelines;
 
 /**
- * The worker's rounds, until asked to stop: the outbox sent to the broker, then the events
- * waiting on the service's queue handled. A round that fails is logged and the next one tries
- * again (a broker restarting, a database busy). After each round it reports, so a stop (Ctrl+C,
- * SIGTERM from `docker stop`) ends it between rounds. Scheduled jobs (a daily purge of
- * soft-deleted data, `PersonalHub\Sdk\Purge\PurgeRunner`) go here too, when the service has them.
+ * The worker's rounds, until asked to stop: the outbox sent to the broker, the events waiting on
+ * the service's queue handled, and the mailbox's history read when Gmail announced something (a
+ * round every 2 seconds when idle: new mail is announced within seconds). Once a minute the watch
+ * is renewed when due (daily); once a day the old message ids are forgotten. A round that fails
+ * is logged and the next one tries again (a broker restarting, a database busy). After each round
+ * it reports, so a stop (Ctrl+C, SIGTERM from `docker stop`) ends it between rounds.
  */
 final readonly class Work
 {
@@ -33,6 +44,8 @@ final readonly class Work
         private PDO $pdo,
         private AMQPChannel $channel,
         private HandleEvent $handle,
+        private Pipelines $pipelines,
+        private ClockInterface $clock,
         private LoggerInterface $logger,
     ) {
     }
@@ -44,7 +57,15 @@ final readonly class Work
         $relay = new OutboxRelay($this->pdo, new AmqpPublisher($this->channel));
         $consumer = new AmqpConsumer($this->channel, Subscriptions::QUEUE, Subscriptions::PATTERNS);
         $failed = new FailedRounds();
+        $minute = '';
+        $day = '';
         for ($round = 1;; ++$round) {
+            $now = $this->clock->now();
+            if ($now->format('Y-m-d H:i') !== $minute) {
+                $minute = $now->format('Y-m-d H:i');
+                $this->scheduled($now->format('Y-m-d') !== $day);
+                $day = $now->format('Y-m-d');
+            }
             $result = $this->round($relay, $consumer);
             if ($result === null && $failed->oneMore()) {
                 $this->logger->error('Worker rounds failed in a row: stopping, to start again with new connections', [
@@ -69,6 +90,59 @@ final readonly class Work
         }
     }
 
+    /**
+     * The scheduled jobs: the watch renewed when due (every minute), the purge (once a day, and at
+     * the start). Their failures are logged; the next minute or day tries again.
+     */
+    private function scheduled(bool $newDay): void
+    {
+        $watched = $this->pipelines->run(WatchMailbox::class, new WatchRequest(true));
+        if ($watched instanceof BrokenPipe) {
+            $this->logger->error('Renewing the Gmail watch failed: {message}', [
+                'message' => $watched->exception->getMessage(),
+            ]);
+        } elseif ($watched instanceof NotConnected) {
+            $this->logger->warning('No Gmail watch: {reason}', ['reason' => $watched->reason]);
+        } elseif ($watched->expiresAt !== null) {
+            $this->logger->info('Gmail watch renewed', ['expiresAt' => $watched->expiresAt->format(DATE_ATOM)]);
+        }
+        if ($newDay) {
+            $forgotten = $this->pipelines->run(ForgetAnnounced::class, new PurgeRound());
+            if ($forgotten instanceof BrokenPipe) {
+                $this->logger->error('Forgetting old message ids failed: {message}', [
+                    'message' => $forgotten->exception->getMessage(),
+                ]);
+            } else {
+                $this->logger->info('Forgot old message ids', ['count' => $forgotten->count]);
+            }
+        }
+    }
+
+    /**
+     * The history read when Gmail announced something: how many messages were announced. Gmail
+     * down is logged, not a failed round (the database and the broker are fine): the mailbox waits a
+     * minute before the next try.
+     */
+    private function readNewMail(): int
+    {
+        $read = $this->pipelines->run(ReadNewMail::class, new ReadRound());
+        if ($read instanceof BrokenPipe) {
+            $this->logger->error('Reading new mail failed: {message}', ['message' => $read->exception->getMessage()]);
+
+            return 0;
+        }
+        if ($read instanceof NotConnected) {
+            $this->logger->warning('New mail not read: {reason}', ['reason' => $read->reason]);
+
+            return 0;
+        }
+        if ($read->read) {
+            $this->logger->info('New mail read', ['announced' => $read->announced, 'gap' => $read->gap]);
+        }
+
+        return $read->announced;
+    }
+
     /** @return array{int, int}|null how many events it sent, and handled; null when the round failed */
     private function round(OutboxRelay $relay, AmqpConsumer $consumer): ?array
     {
@@ -77,7 +151,7 @@ final readonly class Work
         try {
             // at most 100 of each a round, so a stop never waits long
             $sent = $relay->relay(100);
-            $handled = $consumer->receive($this->handle, 100);
+            $handled = $consumer->receive($this->handle, 100) + $this->readNewMail();
         } catch (Throwable $exception) {
             $this->logger->error(
                 'A worker round failed: {message}',

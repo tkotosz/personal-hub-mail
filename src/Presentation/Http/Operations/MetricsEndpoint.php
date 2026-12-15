@@ -17,7 +17,8 @@ use Turnout\Pipeline\Pipeline;
 /**
  * GET /metrics (personal-hub contract): Prometheus text, metric names `mail_…`, read from the
  * database at each scrape: the events waiting in the outbox (an outbox that does not drain means
- * the worker or the broker is down; the platform's alert reads it) and the example's notes.
+ * the worker or the broker is down; the platform's alert reads it), the seconds until the Gmail
+ * watch ends (0 without one: no new mail is announced), and the messages announced in 30 days.
  */
 final readonly class MetricsEndpoint
 {
@@ -41,13 +42,26 @@ final readonly class MetricsEndpoint
             '# HELP mail_outbox_pending Events recorded and not yet sent to the broker.',
             '# TYPE mail_outbox_pending gauge',
             'mail_outbox_pending ' . $this->count('outbox'),
-            '# HELP mail_notes_total Notes kept.',
-            '# TYPE mail_notes_total gauge',
-            'mail_notes_total ' . $this->count('notes'),
+            '# HELP mail_watch_expires_in_seconds Seconds until Gmail stops announcing new mail (0: no watch).',
+            '# TYPE mail_watch_expires_in_seconds gauge',
+            'mail_watch_expires_in_seconds ' . $this->watchExpiresIn(),
+            '# HELP mail_messages_announced Messages announced in the last 30 days.',
+            '# TYPE mail_messages_announced gauge',
+            'mail_messages_announced ' . $this->count('received_messages'),
         ]) . "\n";
     }
 
-    /** @param 'outbox'|'notes' $table */
+    private function watchExpiresIn(): int
+    {
+        $row = $this->pdo->query('SELECT watch_expires_at FROM mailbox WHERE id = 1');
+        $at = $row === false ? false : $row->fetchColumn();
+        // PostgreSQL writes a timestamptz as `2026-12-22 08:00:00.123+00`, which strtotime() reads
+        $expires = is_string($at) ? strtotime($at) : false;
+
+        return $expires === false ? 0 : max(0, $expires - time());
+    }
+
+    /** @param 'outbox'|'received_messages' $table */
     private function count(string $table): int
     {
         $count = $this->pdo->query("SELECT COUNT(*) FROM $table");

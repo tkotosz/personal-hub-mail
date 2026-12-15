@@ -3,24 +3,66 @@ extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@
 "Point in time, UTC, ISO 8601 with milliseconds."
 scalar DateTime
 
-"A note: the example of a service made from the mail (replace it with the service's own data)."
-type MailNote {
-  id: ID!
+"""
+The owner's Gmail as mail sees it: whether Gmail announces new mail to the hub (the watch), how
+far the mailbox's history was read, what went wrong last, and the messages announced last.
+"""
+type MailStatus {
+  "Why the last watch or read failed: NOT_GRANTED, NOT_CONNECTED, CLIENT_MISSING, FAILING (reconnect Gmail on the Connections screen), MISSING_SCOPE, NOT_CONFIGURED (no push on this server), UNAVAILABLE (Gmail did not answer). Null when the last one worked."
+  problem: String
+  problemAt: DateTime
+  "When the watch was last started or renewed (daily)."
+  watchedAt: DateTime
+  "When Gmail stops announcing unless the watch is renewed."
+  watchExpiresAt: DateTime
+  "When Gmail last announced a change."
+  lastNotificationAt: DateTime
+  "When the history was last read."
+  lastReadAt: DateTime
+  "How many times Gmail no longer had the history and the mail since the last read was listed instead."
+  gaps: Int!
+  lastGapAt: DateTime
+  "The messages announced last (mail.message.received), newest first."
+  recentMessages(first: Int = 10): [MailAnnouncement!]!
+}
+
+"A message announced: its Gmail id and when; read it with mailMessage."
+type MailAnnouncement {
+  "Gmail's message id."
+  messageId: String!
+  receivedAt: DateTime!
+  announcedAt: DateTime!
+  "The message in Gmail on the web."
+  gmailUrl: String!
+}
+
+"A message of the owner's Gmail, read from Gmail now (mail keeps no copy)."
+type MailMessage {
+  "Gmail's message id."
+  messageId: String!
+  threadId: String!
+  from: MailAddress
+  to: [MailAddress!]!
+  subject: String!
+  receivedAt: DateTime!
+  "Label names (system labels as Gmail names them: INBOX, IMPORTANT, CATEGORY_UPDATES, …)."
+  labels: [String!]!
+  attachments: [MailAttachment!]!
+  "The plain-text body (an HTML-only message made plain text)."
   text: String!
-  createdAt: DateTime!
-  "When the service's own event consumer handled the note's mail.note.created event; null until then."
-  acknowledgedAt: DateTime
+  gmailUrl: String!
 }
 
-type MailNoteConnection {
-  nodes: [MailNote!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
+type MailAddress {
+  address: String!
+  name: String
 }
 
-type PageInfo @shareable {
-  hasNextPage: Boolean!
-  endCursor: String
+type MailAttachment {
+  name: String!
+  mimeType: String!
+  "In bytes."
+  size: Int!
 }
 
 type UserError @shareable {
@@ -29,22 +71,53 @@ type UserError @shareable {
   message: String!
 }
 
-type MailNotePayload {
-  note: MailNote
+input SaveMailAttachmentInput {
+  messageId: String!
+  "The attachment's file name, as the message lists it."
+  name: String!
+}
+
+type SaveMailAttachmentPayload {
+  "The file's id in the hub's files."
+  fileId: ID
+  "Where it was written: mail/attachments/<yyyy-mm>/<message id>/<name>."
+  path: String
   userErrors: [UserError!]!
 }
 
-input CreateMailNoteInput {
-  "1 to 500 characters, not only spaces."
+input SendMailInput {
+  "1 to 20 addresses."
+  to: [String!]!
+  "1 to 250 characters, one line."
+  subject: String!
+  "Plain text, at most 100,000 characters."
   text: String!
+  "Paths of files in the hub's files to attach (mail reads its own folder, mail/); at most 10, 18 MB in all."
+  attachments: [String!] = []
+}
+
+type SendMailPayload {
+  "The sent message's Gmail id (in Sent)."
+  messageId: String
+  userErrors: [UserError!]!
+}
+
+type RenewMailWatchPayload {
+  status: MailStatus!
+  userErrors: [UserError!]!
 }
 
 type Query {
-  "Newest first."
-  mailNotes(first: Int = 20, after: String): MailNoteConnection!
+  mailStatus: MailStatus!
+  "A message by its Gmail id; null when there is none."
+  mailMessage(messageId: String!): MailMessage
 }
 
 type Mutation {
-  "Writes a note and announces it (mail.note.created)."
-  createMailNote(input: CreateMailNoteInput!): MailNotePayload!
+  "Writes an attachment of a message to the hub's files. Saving it again gives the same file."
+  saveMailAttachment(input: SaveMailAttachmentInput!): SaveMailAttachmentPayload!
+  "Sends mail from the owner's Gmail. It cannot be taken back."
+  sendMail(input: SendMailInput!): SendMailPayload!
+  "Starts or renews the watch now, then reads the history once."
+  renewMailWatch: RenewMailWatchPayload!
 }

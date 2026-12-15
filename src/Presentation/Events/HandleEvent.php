@@ -4,14 +4,13 @@ declare(strict_types=1);
 
 namespace App\Presentation\Events;
 
-use App\Application\AcknowledgeNote\AcknowledgeNote;
-use App\Application\AcknowledgeNote\Data\NoteCreated;
+use App\Application\WatchMailbox\Data\WatchRequest;
+use App\Application\WatchMailbox\WatchMailbox;
 use CloudEvents\V1\CloudEventInterface;
 use OpenTelemetry\API\Globals;
 use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;
 use OpenTelemetry\API\Trace\SpanKind;
 use OpenTelemetry\API\Trace\StatusCode;
-use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Throwable;
@@ -21,16 +20,16 @@ use Turnout\Pipelines;
 
 /**
  * The way in for events: each event the worker takes from the queue, handled once (deduplicated by
- * its id, in the work's transaction) by the use case for its type, inside a consumer span that
- * continues the trace of the change that recorded it. A use case's `BrokenPipe` throws, so the
- * message goes back on the queue and is tried again in a later round.
+ * its id, in the work's transaction), inside a consumer span that continues the trace of the
+ * change that recorded it. A Gmail connection granted to mail, or connected again while granted to
+ * it, starts the watch now. A use case's `BrokenPipe` throws, so the message goes back on the queue
+ * and is tried again in a later round; NotConnected is kept as the mailbox's problem.
  */
 final readonly class HandleEvent
 {
     public function __construct(
         private Pipelines $pipelines,
         private Deduplication $once,
-        private ClockInterface $clock,
         private LoggerInterface $logger,
     ) {
     }
@@ -64,16 +63,13 @@ final readonly class HandleEvent
         }
     }
 
-    /** @throws RuntimeException when the use case's store is down */
+    /** @throws RuntimeException when Gmail or the store is down */
     private function work(CloudEventInterface $event): void
     {
-        $result = match ($event->getType()) {
-            'mail.note.created' => $this->pipelines->run(
-                AcknowledgeNote::class,
-                new NoteCreated((string) $event->getSubject(), $this->clock->now()),
-            ),
-            default => null, // bound by mistake: nothing to do
-        };
+        if (!self::forMail($event)) {
+            return;
+        }
+        $result = $this->pipelines->run(WatchMailbox::class, new WatchRequest(false));
         if ($result instanceof BrokenPipe) {
             throw new RuntimeException(
                 "Handling {$event->getType()} broke: {$result->exception->getMessage()}",
@@ -81,5 +77,21 @@ final readonly class HandleEvent
                 $result->exception,
             );
         }
+    }
+
+    /** Whether the event is about a Gmail connection mail has (connections' events, contract/connections.md). */
+    private static function forMail(CloudEventInterface $event): bool
+    {
+        $data = $event->getData();
+        if (!is_array($data) || ($data['provider'] ?? null) !== Subscriptions::PROVIDER) {
+            return false;
+        }
+
+        return match ($event->getType()) {
+            'connections.grant.given' => ($data['service'] ?? null) === Subscriptions::QUEUE,
+            'connections.connection.connected' => is_array($data['services'] ?? null)
+                && in_array(Subscriptions::QUEUE, $data['services'], true),
+            default => false, // bound by mistake: nothing to do
+        };
     }
 }
