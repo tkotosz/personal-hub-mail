@@ -18,6 +18,7 @@ use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\OutgoingMail;
 use App\Domain\SentMail;
+use App\Domain\UnreadableMessage;
 use App\Domain\WatchStarted;
 use DateTimeImmutable;
 use LogicException;
@@ -39,6 +40,8 @@ final class StandInGmail implements Gmail
     /** the history before this point is gone (Gmail answers 404) */
     public int $historyKeptFrom = 0;
     public int $watches = 0;
+    /** @var list<string> messages whose answer cannot be read */
+    public array $unreadable = [];
     /** @var list<OutgoingMail> */
     public array $sent = [];
     private int $history = 1000;
@@ -163,9 +166,12 @@ final class StandInGmail implements Gmail
         return $listed;
     }
 
-    public function message(string $id): MailMessage|MessageNotFound|NotConnected
+    public function message(string $id): MailMessage|MessageNotFound|UnreadableMessage|NotConnected
     {
         $this->available();
+        if (in_array($id, $this->unreadable, true)) {
+            return new UnreadableMessage($id);
+        }
         if ($this->notConnected !== null) {
             return new NotConnected($this->notConnected);
         }
@@ -178,6 +184,9 @@ final class StandInGmail implements Gmail
         string $name,
     ): AttachmentContent|MessageNotFound|AttachmentNotFound|NotConnected {
         $message = $this->message($messageId);
+        if ($message instanceof UnreadableMessage) {
+            throw new LogicException('an unreadable message has no attachments here');
+        }
         if (!$message instanceof MailMessage) {
             return $message;
         }

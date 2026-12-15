@@ -39,8 +39,12 @@ interface Gmail
      */
     public function receivedSince(DateTimeImmutable $since): array|NotConnected;
 
-    /** @throws RuntimeException Gmail is down */
-    public function message(string $id): MailMessage|MessageNotFound|NotConnected;
+    /**
+     * A message; unreadable when Gmail's answer for it is not as documented.
+     *
+     * @throws RuntimeException Gmail is down
+     */
+    public function message(string $id): MailMessage|MessageNotFound|UnreadableMessage|NotConnected;
 
     /**
      * The first attachment of the message with the name given.

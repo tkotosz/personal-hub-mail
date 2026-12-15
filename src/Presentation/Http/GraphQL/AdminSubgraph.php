@@ -26,6 +26,7 @@ use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\SavedFile;
 use App\Domain\SentMail;
+use App\Domain\UnreadableMessage;
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
@@ -94,6 +95,9 @@ final class AdminSubgraph
         return match (true) {
             $message instanceof MailMessage => self::messageOf($message),
             $message instanceof MessageNotFound => null,
+            $message instanceof UnreadableMessage => throw new RuntimeException(
+                "Gmail's answer for the message could not be read",
+            ),
             $message instanceof NotConnected => throw new RuntimeException(self::notConnected($message)),
             $message instanceof BrokenPipe => throw new RuntimeException(
                 'The message could not be read from Gmail',

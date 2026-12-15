@@ -15,6 +15,8 @@ Feature: Read new mail
     - A message is announced once, however often the history is read.
     - When Gmail no longer has the history since the last read, the mail received since then (an
       hour's margin) is listed and announced instead, and the gap is counted.
+    - A message Gmail answers for in a way that cannot be read is skipped (its id logged), so the
+      mail after it is still announced.
     - Without a Gmail connection, or when Gmail does not answer, nothing is read: the problem is
       kept, and the next try waits a minute.
 
@@ -87,6 +89,15 @@ Feature: Read new mail
     When Gmail announces the change
     And the worker reads new mail
     Then nothing is announced
+
+  Scenario: A message whose answer cannot be read is skipped, not the mail after it
+    Given a message "m1" arrives
+    And Gmail's answer for "m1" cannot be read
+    And a message "m2" arrives
+    When Gmail announces the change
+    And the worker reads new mail
+    Then the announcements are "m2"
+    And "m1" was skipped
 
   Scenario: When the history is gone, the mail since the last read is announced
     Given Gmail no longer has the history since the last read

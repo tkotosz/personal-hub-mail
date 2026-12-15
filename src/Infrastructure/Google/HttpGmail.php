@@ -17,6 +17,7 @@ use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\OutgoingMail;
 use App\Domain\SentMail;
+use App\Domain\UnreadableMessage;
 use App\Domain\WatchStarted;
 use DateTimeImmutable;
 use JsonException;
@@ -28,6 +29,7 @@ use Safe\DateTimeImmutable as SafeTime;
 use Symfony\Component\Mime\Email;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Throwable;
 
 use function Safe\preg_match;
 
@@ -147,15 +149,25 @@ final class HttpGmail implements Gmail
         return array_reverse($ids);
     }
 
-    public function message(string $id): MailMessage|MessageNotFound|NotConnected
+    public function message(string $id): MailMessage|MessageNotFound|UnreadableMessage|NotConnected
     {
         $message = $this->full($id);
         if (!is_array($message)) {
             return $message;
         }
-        $labels = $this->labelNames();
+        try {
+            $labels = $this->labelNames(Json::strings($message, 'labelIds'));
+            if ($labels instanceof NotConnected) {
+                return $labels;
+            }
 
-        return $labels instanceof NotConnected ? $labels : GmailMessage::read($message, $labels);
+            return GmailMessage::read($message, $labels);
+        } catch (GmailDown $down) {
+            throw $down;
+        } catch (Throwable) {
+            // Gmail answered, but not as documented: this message is skipped, not the mail after it
+            return new UnreadableMessage($id);
+        }
     }
 
     public function attachment(
@@ -236,10 +248,15 @@ final class HttpGmail implements Gmail
         return self::ok($answer, 'message');
     }
 
-    /** @return array<string, string>|NotConnected */
-    private function labelNames(): array|NotConnected
+    /**
+     * The label names by id; read again when a label asked for is not known yet (made since).
+     *
+     * @param list<string> $needed
+     * @return array<string, string>|NotConnected
+     */
+    private function labelNames(array $needed): array|NotConnected
     {
-        if ($this->labels !== null) {
+        if ($this->labels !== null && array_diff($needed, array_keys($this->labels)) === []) {
             return $this->labels;
         }
         $answer = $this->call('GET', '/labels');
@@ -267,7 +284,7 @@ final class HttpGmail implements Gmail
         } catch (NoCredential $missing) {
             return new NotConnected($missing->reason);
         } catch (ConnectionsUnavailable $exception) {
-            throw new RuntimeException('connections did not answer for Gmail', 0, $exception);
+            throw new GmailDown('connections did not answer for Gmail', 0, $exception);
         }
         if ($token === null) {
             return new NotConnected('not_connected');
@@ -281,17 +298,17 @@ final class HttpGmail implements Gmail
             $status = $response->getStatusCode();
             $content = $response->getContent(false);
         } catch (ExceptionInterface $exception) {
-            throw new RuntimeException("Gmail did not answer ($method $path)", 0, $exception);
+            throw new GmailDown("Gmail did not answer ($method $path)", 0, $exception);
         }
         try {
             $body = $content === '' ? [] : json_decode($content, true, 64, JSON_THROW_ON_ERROR);
         } catch (JsonException $exception) {
-            throw new RuntimeException("Gmail answered $status with no JSON ($method $path)", 0, $exception);
+            throw new GmailDown("Gmail answered $status with no JSON ($method $path)", 0, $exception);
         }
         $body = is_array($body) ? $body : [];
         if ($status === 401) {
             $this->connections->forget(self::PROVIDER);
-            throw new RuntimeException('Gmail refused the access token: asked for anew next time');
+            throw new GmailDown('Gmail refused the access token: asked for anew next time');
         }
         if ($status === 403 && str_contains($content, 'insufficientPermissions')) {
             return new NotConnected('missing_scope');
@@ -311,7 +328,7 @@ final class HttpGmail implements Gmail
         if ($answer[0] !== 200) {
             $error = Json::object($answer[1], 'error');
             $message = is_string($error['message'] ?? null) ? $error['message'] : '';
-            throw new RuntimeException("Gmail answered $answer[0] to $what" . ($message === '' ? '' : ": $message"));
+            throw new GmailDown("Gmail answered $answer[0] to $what" . ($message === '' ? '' : ": $message"));
         }
 
         return $answer[1];

@@ -89,6 +89,7 @@ return [
         $optional($c, 'MAIL_PUSH_AUDIENCE'),
         $optional($c, 'MAIL_PUSH_SENDER'),
         GooglePushSender::GOOGLE_KEYS,
+        $c->get(LoggerInterface::class),
     ),
     // the hub's files, for attachments (mail's own folder, mail/)
     Files::class => static fn (Container $c): Files => new HttpFiles(

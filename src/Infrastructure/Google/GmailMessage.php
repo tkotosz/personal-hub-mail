@@ -9,6 +9,7 @@ use App\Domain\MailMessage;
 use DateTimeImmutable as Time;
 use RuntimeException;
 use Safe\DateTimeImmutable;
+use Safe\Exceptions\PcreException;
 
 use function Safe\mb_convert_encoding;
 use function Safe\preg_match;
@@ -187,8 +188,21 @@ final readonly class GmailMessage
         return mb_scrub($text, 'UTF-8');
     }
 
-    /** An HTML body as plain text: no scripts or styles, line breaks kept, entities decoded. */
+    /**
+     * An HTML body as plain text: no scripts or styles, line breaks kept, entities decoded. A body
+     * the patterns cannot take (too large for PCRE) is made plain by strip_tags() alone.
+     */
     private static function plain(string $html): string
+    {
+        try {
+            return self::cleaned($html);
+        } catch (PcreException) {
+            return trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+    }
+
+    /** @throws PcreException a body the patterns cannot take */
+    private static function cleaned(string $html): string
     {
         $html = preg_replace('#<(script|style|head)\b.*?</\1>#is', '', $html);
         $html = preg_replace('#<(br|/p|/div|/li|/tr|/h[1-6])\b[^>]*>#i', "\n", $html);

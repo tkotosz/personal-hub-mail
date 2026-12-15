@@ -59,6 +59,8 @@ final class Layers
                 Selector::inNamespace('Tkotosz\NoThrow'),
                 Selector::inNamespace('Safe'),
                 Selector::classname(RuntimeException::class),
+                // anything a read throws: kept as the problem before it goes on
+                Selector::classname(Throwable::class),
                 Selector::classname(DateTimeImmutable::class),
                 // an attachment's month, in UTC
                 Selector::classname(DateTimeZone::class),
@@ -87,6 +89,8 @@ final class Layers
                 Selector::inNamespace('Firebase\JWT'),
                 Selector::inNamespace('Symfony\Component\Mime'),
                 Selector::classname(JsonException::class),
+                // what an adapter has to say (a push refused, and why)
+                Selector::inNamespace('Psr\Log'),
                 // the database, the events it records with a change, the request's correlation id
                 Selector::classname(PDO::class),
                 Selector::classname(PDOException::class),

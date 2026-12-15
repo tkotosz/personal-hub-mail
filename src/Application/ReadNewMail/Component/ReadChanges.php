@@ -14,9 +14,10 @@ use App\Domain\MailboxState;
 use App\Domain\MailMessage;
 use App\Domain\NotConnected;
 use App\Domain\ReceivedMessages;
+use App\Domain\UnreadableMessage;
 use DateTimeImmutable;
 use Psr\Clock\ClockInterface;
-use RuntimeException;
+use Throwable;
 
 /**
  * The history read when there is some to read, each added message that is new mail announced once,
@@ -47,14 +48,14 @@ final readonly class ReadChanges
         }
         try {
             return $this->readFrom($mailbox->historyId, $mailbox->lastReadAt);
-        } catch (RuntimeException $exception) {
+        } catch (Throwable $exception) {
             // Gmail (or connections) down: kept as the problem, so the next try waits a minute
             $this->mailbox->failed('unavailable', $this->clock->now());
             throw $exception;
         }
     }
 
-    /** @throws RuntimeException Gmail, connections or the store is down */
+    /** @throws Throwable Gmail, connections or the store is down */
     private function readFrom(HistoryId $historyId, ?DateTimeImmutable $lastReadAt): MailRead|NotConnected
     {
         $changes = $this->gmail->history($historyId);
@@ -84,16 +85,17 @@ final readonly class ReadChanges
         }
         $this->mailbox->read(self::later($upTo, $historyId), $this->clock->now(), $gap);
 
-        return new MailRead(true, $announced, $gap);
+        return new MailRead(true, $announced[0], $gap, $announced[1]);
     }
 
     /**
      * @param list<AddedMessage> $added
-     * @return int|NotConnected how many were announced
+     * @return array{int, list<string>}|NotConnected how many were announced, the ids skipped as unreadable
      */
-    private function announce(array $added): int|NotConnected
+    private function announce(array $added): array|NotConnected
     {
         $announced = 0;
+        $skipped = [];
         foreach ($added as $message) {
             if (!$message->isNewMail() || $this->received->has($message->id)) {
                 continue;
@@ -102,6 +104,10 @@ final readonly class ReadChanges
             if ($read instanceof NotConnected) {
                 return $read;
             }
+            if ($read instanceof UnreadableMessage) {
+                $skipped[] = $read->id;
+                continue;
+            }
             // gone already (deleted for good), or a draft or sent mail by its labels now
             if (!$read instanceof MailMessage || !$read->isNewMail()) {
                 continue;
@@ -109,7 +115,7 @@ final readonly class ReadChanges
             $announced += $this->received->announce($read, $this->clock->now()) ? 1 : 0;
         }
 
-        return $announced;
+        return [$announced, $skipped];
     }
 
     /** The history never goes back: the later of the two points. */

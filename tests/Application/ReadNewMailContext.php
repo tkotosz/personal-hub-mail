@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Tests\Application;
 
+use App\Application\ReadNewMail\Data\MailRead;
 use App\Infrastructure\InMemory\InMemoryReceivedMessages;
+use App\Tests\Doubles\StandInGmail;
 use Behat\Behat\Context\Context;
 use Behat\Gherkin\Node\TableNode;
+use Behat\Step\Given;
 use Behat\Step\Then;
 use Turnout\Pipeline\BrokenPipe;
 use Webmozart\Assert\Assert;
@@ -17,6 +20,7 @@ use function Safe\json_encode;
 final class ReadNewMailContext implements Context
 {
     public function __construct(
+        private readonly StandInGmail $gmail,
         private readonly InMemoryReceivedMessages $received,
         private readonly LastResult $lastResult,
     ) {
@@ -53,6 +57,20 @@ final class ReadNewMailContext implements Context
             Assert::keyNotExists($data, 'body');
             Assert::notContains(json_encode($data), 'Pay by Friday');
         }
+    }
+
+    #[Given("Gmail's answer for :id cannot be read")]
+    public function gmailsAnswerCannotBeRead(string $id): void
+    {
+        $this->gmail->unreadable[] = $id;
+    }
+
+    #[Then(':id was skipped')]
+    public function wasSkipped(string $id): void
+    {
+        $read = $this->lastResult->value;
+        Assert::isInstanceOf($read, MailRead::class);
+        Assert::same($read->skipped, [$id]);
     }
 
     #[Then('reading failed')]

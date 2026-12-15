@@ -9,7 +9,10 @@ use Firebase\JWT\JWT;
 use LogicException;
 use OpenSSLAsymmetricKey;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
+use Stringable;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -29,9 +32,28 @@ final class GooglePushSenderTest extends TestCase
     private static ?OpenSSLAsymmetricKey $key = null;
     private static ?OpenSSLAsymmetricKey $otherKey = null;
 
+    /** @var list<string> the reasons logged for pushes refused */
+    private static array $refusals = [];
+
+    protected function setUp(): void
+    {
+        self::$refusals = [];
+    }
+
     public function testTheSubscriptionsTokenPasses(): void
     {
         self::assertTrue(self::sender()->isGmailPush('Bearer ' . self::token([])));
+        self::assertSame([], self::$refusals);
+    }
+
+    public function testARefusalIsLoggedWithItsReasonNeverTheToken(): void
+    {
+        $token = self::token(['aud' => 'https://elsewhere.example.org']);
+
+        self::sender()->isGmailPush("Bearer $token");
+        self::sender()->isGmailPush('');
+
+        self::assertSame(['another audience', 'no bearer token'], self::$refusals);
     }
 
     public function testEveryClaimMustBeTheSubscriptions(): void
@@ -69,6 +91,7 @@ final class GooglePushSenderTest extends TestCase
             self::AUDIENCE,
             self::SENDER,
             GooglePushSender::GOOGLE_KEYS,
+            self::logger(),
         );
 
         $this->expectException(RuntimeException::class);
@@ -99,7 +122,24 @@ final class GooglePushSenderTest extends TestCase
             $audience,
             self::SENDER,
             GooglePushSender::GOOGLE_KEYS,
+            self::logger(),
         );
+    }
+
+    private static function logger(): LoggerInterface
+    {
+        return new class extends AbstractLogger {
+            public function log($level, string|Stringable $message, array $context = []): void
+            {
+                $reason = $context['reason'] ?? '';
+                GooglePushSenderTest::refusedBecause(is_string($reason) ? $reason : '');
+            }
+        };
+    }
+
+    public static function refusedBecause(string $reason): void
+    {
+        self::$refusals[] = $reason;
     }
 
     /** @param array<string, mixed> $claims changed from the subscription's */

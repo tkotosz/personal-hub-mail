@@ -18,6 +18,7 @@ use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\OutgoingMail;
 use App\Domain\SentMail;
+use App\Domain\UnreadableMessage;
 use App\Domain\WatchStarted;
 use App\Infrastructure\Google\HttpGmail;
 use App\Tests\Doubles\SettableClock;
@@ -139,6 +140,41 @@ final class HttpGmailTest extends TestCase
             [new AttachmentInfo('bill.pdf', 'application/pdf', 5)],
             "Pay by Friday\n",
         ), $message);
+    }
+
+    public function testALabelMadeSinceTheLastReadIsNamed(): void
+    {
+        $labelLists = [
+            [['id' => 'INBOX', 'name' => 'INBOX']],
+            [['id' => 'INBOX', 'name' => 'INBOX'], ['id' => 'Label_7', 'name' => 'Bills']],
+        ];
+        $first = self::message();
+        $first['labelIds'] = ['INBOX'];
+        $gmail = $this->gmail([
+            'GET /messages/m0?format=full' => [200, ['id' => 'm0', ...array_diff_key($first, ['id' => 1])]],
+            'GET /messages/m1?format=full' => [200, self::message()],
+            'GET /labels' => static function () use (&$labelLists): array {
+                return [200, ['labels' => array_shift($labelLists) ?? []]];
+            },
+        ]);
+
+        $gmail->message('m0');
+        $read = $gmail->message('m1');
+
+        self::assertInstanceOf(MailMessage::class, $read);
+        self::assertSame(['INBOX', 'Bills'], $read->labels);
+    }
+
+    public function testAMessageNotAsDocumentedIsUnreadable(): void
+    {
+        $message = self::message();
+        $message['internalDate'] = 'yesterday';
+        $gmail = $this->gmail([
+            'GET /messages/m1?format=full' => [200, $message],
+            'GET /labels' => [200, ['labels' => []]],
+        ]);
+
+        self::assertEquals(new UnreadableMessage('m1'), $gmail->message('m1'));
     }
 
     public function testAnHtmlOnlyMessageIsMadePlainText(): void
@@ -320,7 +356,8 @@ final class HttpGmailTest extends TestCase
     }
 
     /**
-     * @param array<string, array{int, array<string, mixed>}> $answers by "METHOD path?query" after users/me
+     * @param array<string, array{int, array<string, mixed>}|callable(): array{int, array<string, mixed>}> $answers by
+     *     "METHOD path?query" after users/me (a callable for an answer that changes)
      * @param array{int, array<string, mixed>} $connections connections' answer for the token
      */
     private function gmail(
@@ -347,7 +384,8 @@ final class HttpGmailTest extends TestCase
             }
             $this->calls[] = [$method, $url, $options];
             $key = $method . ' ' . substr($url, strlen(self::API));
-            [$status, $body] = $answers[$key] ?? throw new LogicException("Gmail was not expected to be asked: $key");
+            $answer = $answers[$key] ?? throw new LogicException("Gmail was not expected to be asked: $key");
+            [$status, $body] = is_callable($answer) ? $answer() : $answer;
 
             return new MockResponse(json_encode($body), ['http_code' => $status]);
         };

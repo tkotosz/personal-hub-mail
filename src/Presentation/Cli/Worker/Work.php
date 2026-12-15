@@ -139,6 +139,10 @@ final readonly class Work
         if ($read->read) {
             $this->logger->info('New mail read', ['announced' => $read->announced, 'gap' => $read->gap]);
         }
+        if ($read->skipped !== []) {
+            // the ids only: what a message says is never logged
+            $this->logger->warning('Messages skipped: Gmail\'s answer could not be read', ['ids' => $read->skipped]);
+        }
 
         return $read->announced;
     }
