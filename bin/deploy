@@ -13,6 +13,9 @@
 # (API_HOST, MAIL_PUBSUB_TOPIC, MAIL_PUSH_SENDER) are written there on every deploy: API_HOST
 # from the platform's .env on the server, the other two from ~/.config/personal-hub/mail-push.env
 # (private: they name the Google Cloud project; README "Gmail's push").
+#
+# ACCEPT_BREAKING=1 bin/deploy lets breaking schema changes through on purpose (personal-hub's
+# bin/schema-check and bin/compose-schema, with --accept-breaking).
 set -eu
 cd "$(dirname "$0")/.."
 platform=${PLATFORM_DIR:-../personal-hub}
@@ -62,10 +65,16 @@ ssh_ "set -e; mkdir -p /opt/services/$name
     printf '%s\n' \"\$setting\" >> .env
   done" </dev/null
 
+# The commit's schema checked against the live APIs before anything changes on the server
+# (personal-hub's bin/schema-check, run by the schema registry): a breaking change, or one that
+# breaks an MCP tool or a public operation, stops the deploy here.
+accept=${ACCEPT_BREAKING:+--accept-breaking}
+git archive "$commit" schema mcp-tools | ssh_ "/opt/personal-hub/bin/schema-check $name $accept"
+
 git show "$commit:compose.yaml" | ssh_ "cat > /opt/services/$name/compose.yaml"
 ssh_ "set -e; cd /opt/services/$name
   sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=$commit/' .env
   docker compose pull -q $name $name-migrate $name-worker
   docker compose up -d --no-build --wait --remove-orphans $name $name-migrate $name-worker
-  /opt/personal-hub/bin/compose-schema
+  /opt/personal-hub/bin/compose-schema $accept
   docker compose ps --format 'table {{.Service}}\t{{.Status}}'" </dev/null
