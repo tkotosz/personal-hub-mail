@@ -12,12 +12,15 @@ use App\Domain\Gmail;
 use App\Domain\HistoryChanges;
 use App\Domain\HistoryExpired;
 use App\Domain\HistoryId;
+use App\Domain\LabelChange;
+use App\Domain\LabelNotFound;
 use App\Domain\MailMessage;
 use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\OutgoingMail;
 use App\Domain\SentMail;
 use App\Domain\UnreadableMessage;
+use App\Domain\UpdatedMessage;
 use App\Domain\WatchStarted;
 use DateTimeImmutable;
 use JsonException;
@@ -46,6 +49,8 @@ final class HttpGmail implements Gmail
     private const string API = 'https://gmail.googleapis.com/gmail/v1/users/me';
     /** messages listed per page (Gmail's most) */
     private const int PAGE = 500;
+    /** what a Gmail message id looks like */
+    private const string MESSAGE_ID = '/^[A-Za-z0-9]{1,64}$/';
 
     /** @var array<string, string>|null label id → name, read once per process */
     private ?array $labels = null;
@@ -204,6 +209,40 @@ final class HttpGmail implements Gmail
         );
     }
 
+    public function update(
+        string $messageId,
+        LabelChange $change,
+    ): UpdatedMessage|MessageNotFound|LabelNotFound|NotConnected {
+        if (preg_match(self::MESSAGE_ID, $messageId) !== 1) {
+            return new MessageNotFound($messageId);
+        }
+        $add = $this->labelIds($change->add);
+        if (!is_array($add)) {
+            return $add;
+        }
+        $remove = $this->labelIds($change->remove);
+        if (!is_array($remove)) {
+            return $remove;
+        }
+        $answer = $this->call('POST', '/messages/' . $messageId . '/modify', ['json' => [
+            'addLabelIds' => $add,
+            'removeLabelIds' => $remove,
+        ]]);
+        if ($answer instanceof NotConnected) {
+            return $answer;
+        }
+        if ($answer[0] === 404 || $answer[0] === 400) {
+            return new MessageNotFound($messageId);
+        }
+        $ids = Json::strings(self::ok($answer, 'modify'), 'labelIds');
+        $names = $this->labelNames($ids);
+        if ($names instanceof NotConnected) {
+            return $names;
+        }
+
+        return new UpdatedMessage($messageId, array_map(static fn (string $id): string => $names[$id] ?? $id, $ids));
+    }
+
     public function send(OutgoingMail $mail): SentMail|NotConnected
     {
         $profile = $this->call('GET', '/profile');
@@ -234,7 +273,7 @@ final class HttpGmail implements Gmail
      */
     private function full(string $id): array|MessageNotFound|NotConnected
     {
-        if (preg_match('/^[A-Za-z0-9]{1,64}$/', $id) !== 1) {
+        if (preg_match(self::MESSAGE_ID, $id) !== 1) {
             return new MessageNotFound($id);
         }
         $answer = $this->call('GET', '/messages/' . $id, ['query' => ['format' => 'full']]);
@@ -259,6 +298,64 @@ final class HttpGmail implements Gmail
         if ($this->labels !== null && array_diff($needed, array_keys($this->labels)) === []) {
             return $this->labels;
         }
+
+        return $this->readLabels();
+    }
+
+    /**
+     * The label ids of the names given, matched as Gmail matches names (without regard to case);
+     * the labels read again when a name is not known yet (made since).
+     *
+     * @param list<non-empty-string> $names
+     * @return list<string>|LabelNotFound|NotConnected
+     */
+    private function labelIds(array $names): array|LabelNotFound|NotConnected
+    {
+        if ($names === []) {
+            return [];
+        }
+        $ids = $this->labels === null ? null : self::idsByName($names, $this->labels);
+        if ($ids === null || $ids instanceof LabelNotFound) {
+            $labels = $this->readLabels();
+            if ($labels instanceof NotConnected) {
+                return $labels;
+            }
+            $ids = self::idsByName($names, $labels);
+        }
+
+        return $ids;
+    }
+
+    /**
+     * @param list<non-empty-string> $names
+     * @param array<string, string> $labels label id → name
+     * @return list<string>|LabelNotFound
+     */
+    private static function idsByName(array $names, array $labels): array|LabelNotFound
+    {
+        $byName = [];
+        foreach ($labels as $id => $name) {
+            $byName[strtolower($name)] = $id;
+        }
+        $ids = [];
+        foreach ($names as $name) {
+            $id = $byName[strtolower($name)] ?? null;
+            if ($id === null) {
+                return new LabelNotFound($name);
+            }
+            $ids[] = $id;
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Every label of the mailbox, kept for the next calls.
+     *
+     * @return array<string, string>|NotConnected label id → name
+     */
+    private function readLabels(): array|NotConnected
+    {
         $answer = $this->call('GET', '/labels');
         if ($answer instanceof NotConnected) {
             return $answer;

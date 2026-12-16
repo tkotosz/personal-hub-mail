@@ -13,12 +13,15 @@ use App\Domain\Gmail;
 use App\Domain\HistoryChanges;
 use App\Domain\HistoryExpired;
 use App\Domain\HistoryId;
+use App\Domain\LabelChange;
+use App\Domain\LabelNotFound;
 use App\Domain\MailMessage;
 use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\OutgoingMail;
 use App\Domain\SentMail;
 use App\Domain\UnreadableMessage;
+use App\Domain\UpdatedMessage;
 use App\Domain\WatchStarted;
 use DateTimeImmutable;
 use LogicException;
@@ -30,10 +33,17 @@ use function Safe\preg_match;
 /**
  * A mailbox in memory in place of Gmail: messages arrive (each a step of its history), labels
  * change, history can be gone up to a point, the connection can be missing and Gmail can be down.
- * It keeps what was sent and how often a watch was started.
+ * It keeps what was sent and how often a watch was started. A label change is a point in the
+ * history that adds no message, as in Gmail.
  */
 final class StandInGmail implements Gmail
 {
+    /** the system labels of every mailbox that a change can touch */
+    private const array SYSTEM_LABELS = [
+        'INBOX', 'UNREAD', 'STARRED', 'IMPORTANT',
+        'CATEGORY_PERSONAL', 'CATEGORY_SOCIAL', 'CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS',
+    ];
+
     /** why there is no connection; null: connected */
     public ?string $notConnected = null;
     public bool $down = false;
@@ -44,6 +54,8 @@ final class StandInGmail implements Gmail
     public array $unreadable = [];
     /** @var list<OutgoingMail> */
     public array $sent = [];
+    /** @var list<string> the owner's own labels (the system labels are always there) */
+    public array $userLabels = [];
     private int $history = 1000;
     /** @var array<non-empty-string, array{MailMessage, int, array<string, string>}> message, history point added, attachments' bytes by name */
     private array $messages = [];
@@ -197,6 +209,58 @@ final class StandInGmail implements Gmail
             : new AttachmentContent($name, 'application/pdf', $bytes, $message->receivedAt);
     }
 
+    public function update(
+        string $messageId,
+        LabelChange $change,
+    ): UpdatedMessage|MessageNotFound|LabelNotFound|NotConnected {
+        $this->available();
+        if ($this->notConnected !== null) {
+            return new NotConnected($this->notConnected);
+        }
+        foreach ([...$change->add, ...$change->remove] as $name) {
+            if (self::named($name, [...self::SYSTEM_LABELS, ...$this->userLabels]) === null) {
+                return new LabelNotFound($name);
+            }
+        }
+        if (!isset($this->messages[$messageId])) {
+            return new MessageNotFound($messageId);
+        }
+        [$message, $point, $attachments] = $this->messages[$messageId];
+        $labels = array_values(array_filter(
+            $message->labels,
+            static fn (string $label): bool => self::named($label, $change->remove) === null,
+        ));
+        foreach ($change->add as $name) {
+            if (self::named($name, $labels) === null) {
+                $labels[] = self::named($name, [...self::SYSTEM_LABELS, ...$this->userLabels]) ?? $name;
+            }
+        }
+        $this->messages[$messageId] = [
+            new MailMessage(
+                $message->id,
+                $message->threadId,
+                $message->from,
+                $message->to,
+                $message->subject,
+                $message->receivedAt,
+                $labels,
+                $message->attachments,
+                $message->text,
+            ),
+            $point,
+            $attachments,
+        ];
+        $this->changeSomething();
+
+        return new UpdatedMessage($messageId, $labels);
+    }
+
+    /** The labels of a message as they are now. */
+    public function labelsOf(string $id): string
+    {
+        return implode(', ', isset($this->messages[$id]) ? $this->messages[$id][0]->labels : []);
+    }
+
     public function send(OutgoingMail $mail): SentMail|NotConnected
     {
         $this->available();
@@ -206,6 +270,22 @@ final class StandInGmail implements Gmail
         $this->sent[] = $mail;
 
         return new SentMail('sent-' . count($this->sent));
+    }
+
+    /**
+     * The label of the list with that name, its case aside, as Gmail names labels.
+     *
+     * @param list<string> $labels
+     */
+    private static function named(string $name, array $labels): ?string
+    {
+        foreach ($labels as $label) {
+            if (strtolower($label) === strtolower($name)) {
+                return $label;
+            }
+        }
+
+        return null;
     }
 
     private function available(): void

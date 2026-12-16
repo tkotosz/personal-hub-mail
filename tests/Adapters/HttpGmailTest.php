@@ -13,12 +13,16 @@ use App\Domain\FileContent;
 use App\Domain\HistoryChanges;
 use App\Domain\HistoryExpired;
 use App\Domain\HistoryId;
+use App\Domain\InvalidChange;
+use App\Domain\LabelChange;
+use App\Domain\LabelNotFound;
 use App\Domain\MailMessage;
 use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\OutgoingMail;
 use App\Domain\SentMail;
 use App\Domain\UnreadableMessage;
+use App\Domain\UpdatedMessage;
 use App\Domain\WatchStarted;
 use App\Infrastructure\Google\HttpGmail;
 use App\Tests\Doubles\SettableClock;
@@ -271,6 +275,74 @@ final class HttpGmailTest extends TestCase
         self::assertStringContainsString('filename=statement.pdf', $mime);
     }
 
+    public function testAnUpdateChangesTheMessagesLabelsByIdAndGivesTheirNames(): void
+    {
+        $gmail = $this->gmail([
+            'GET /labels' => [200, ['labels' => self::labels()]],
+            'POST /messages/m1/modify' => [200, ['id' => 'm1', 'threadId' => 't1', 'labelIds' => [
+                'CATEGORY_UPDATES',
+                'Label_7',
+            ]]],
+        ]);
+
+        $updated = $gmail->update('m1', self::change(false, true, ['bills']));
+
+        self::assertEquals(new UpdatedMessage('m1', ['CATEGORY_UPDATES', 'Bills']), $updated);
+        self::assertSame(
+            '{"addLabelIds":["Label_7"],"removeLabelIds":["INBOX","UNREAD"]}',
+            $this->calls[1][2]['body'] ?? null,
+        );
+    }
+
+    public function testALabelMadeSinceTheLabelsWereReadIsFound(): void
+    {
+        $labelLists = [self::labels(), [...self::labels(), ['id' => 'Label_9', 'name' => 'Paid']]];
+        $gmail = $this->gmail([
+            'GET /labels' => static function () use (&$labelLists): array {
+                return [200, ['labels' => array_shift($labelLists) ?? []]];
+            },
+            'POST /messages/m1/modify' => [200, ['id' => 'm1', 'labelIds' => ['Label_9']]],
+        ]);
+
+        $gmail->update('m1', self::change(false, null, []));
+        $updated = $gmail->update('m1', self::change(null, null, ['Paid']));
+
+        self::assertEquals(new UpdatedMessage('m1', ['Paid']), $updated);
+    }
+
+    public function testALabelThatDoesNotExistIsNotFoundAndNothingChanges(): void
+    {
+        $gmail = $this->gmail(['GET /labels' => [200, ['labels' => self::labels()]]]);
+
+        self::assertEquals(new LabelNotFound('Paid'), $gmail->update('m1', self::change(null, null, ['Paid'])));
+        self::assertCount(1, $this->calls);
+    }
+
+    public function testUpdatingAMessageGmailDoesNotKnowIsNotFound(): void
+    {
+        $gmail = $this->gmail([
+            'GET /labels' => [200, ['labels' => self::labels()]],
+            'POST /messages/m9/modify' => [404, ['error' => ['code' => 404, 'message' => 'Not Found']]],
+        ]);
+
+        self::assertEquals(new MessageNotFound('m9'), $gmail->update('m9', self::change(false, null, [])));
+        self::assertEquals(new MessageNotFound('../x'), $gmail->update('../x', self::change(false, null, [])));
+    }
+
+    public function testAnUpdateWithoutTheModifyScopeIsNotConnected(): void
+    {
+        $gmail = $this->gmail([
+            'GET /labels' => [200, ['labels' => self::labels()]],
+            'POST /messages/m1/modify' => [403, ['error' => [
+                'code' => 403,
+                'errors' => [['reason' => 'insufficientPermissions']],
+                'message' => 'Request had insufficient authentication scopes.',
+            ]]],
+        ]);
+
+        self::assertEquals(new NotConnected('missing_scope'), $gmail->update('m1', self::change(false, null, [])));
+    }
+
     public function testWithoutAGrantEveryCallIsNotConnected(): void
     {
         $gmail = $this->gmail([], connections: [409, ['error' => 'not_granted']]);
@@ -316,6 +388,25 @@ final class HttpGmailTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageIs('Gmail answered 500 to profile: Backend Error');
         $gmail->currentHistoryId();
+    }
+
+    /** @return list<array<string, string>> a mailbox's labels as Gmail lists them */
+    private static function labels(): array
+    {
+        return [
+            ['id' => 'INBOX', 'name' => 'INBOX', 'type' => 'system'],
+            ['id' => 'UNREAD', 'name' => 'UNREAD', 'type' => 'system'],
+            ['id' => 'CATEGORY_UPDATES', 'name' => 'CATEGORY_UPDATES', 'type' => 'system'],
+            ['id' => 'Label_7', 'name' => 'Bills', 'type' => 'user'],
+        ];
+    }
+
+    /** @param list<string> $add */
+    private static function change(?bool $inbox, ?bool $read, array $add): LabelChange
+    {
+        $change = LabelChange::from($inbox, $read, $add, []);
+
+        return $change instanceof InvalidChange ? throw new LogicException($change->reason) : $change;
     }
 
     /** @return array<string, mixed> a message as Gmail gives it with format=full */

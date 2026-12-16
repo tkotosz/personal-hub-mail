@@ -14,6 +14,8 @@ use App\Application\ShowStatus\Data\MailStatus;
 use App\Application\ShowStatus\Data\StatusQuery;
 use App\Application\ShowStatus\ReadModel\AnnouncedMessage;
 use App\Application\ShowStatus\ShowStatus;
+use App\Application\UpdateMessage\Data\MessageUpdate;
+use App\Application\UpdateMessage\UpdateMessage;
 use App\Application\WatchMailbox\Data\Watched;
 use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Application\WatchMailbox\WatchMailbox;
@@ -22,13 +24,16 @@ use App\Domain\AttachmentInfo;
 use App\Domain\AttachmentNotFound;
 use App\Domain\FileNotFound;
 use App\Domain\HistoryId;
+use App\Domain\InvalidChange;
 use App\Domain\InvalidMail;
+use App\Domain\LabelNotFound;
 use App\Domain\Mailbox;
 use App\Domain\MailMessage;
 use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\SavedFile;
 use App\Domain\SentMail;
+use App\Domain\UpdatedMessage;
 use App\Presentation\Http\GraphQL\AdminGraphQLEndpoint;
 use App\Tests\TestContainer;
 use LogicException;
@@ -223,6 +228,73 @@ final class AdminGraphQLEndpointTest extends TestCase
         ]]]]], self::sent($query, new NotConnected('not_granted')));
     }
 
+    public function testAnUpdateIsTheCommandAndAnswersTheLabels(): void
+    {
+        $update = StandIn::giving(new UpdatedMessage('m1', ['CATEGORY_UPDATES', 'Bills']));
+
+        $answer = self::send(self::query(
+            'mutation { updateMailMessage(input: {messageId: "m1", inbox: false, read: true, '
+            . 'addLabels: ["Bills"], removeLabels: ["Old"]}) { messageId labels userErrors { code } } }',
+        ), [UpdateMessage::class => $update]);
+
+        self::assertEquals(new MessageUpdate('m1', false, true, ['Bills'], ['Old']), $update->received());
+        self::assertSame(['data' => ['updateMailMessage' => [
+            'messageId' => 'm1',
+            'labels' => ['CATEGORY_UPDATES', 'Bills'],
+            'userErrors' => [],
+        ]]], Responses::json($answer));
+    }
+
+    public function testWhatAnUpdateLeavesOutStaysAsItIs(): void
+    {
+        $update = StandIn::giving(new UpdatedMessage('m1', []));
+
+        self::send(self::query(
+            'mutation { updateMailMessage(input: {messageId: "m1", read: false}) { messageId } }',
+        ), [UpdateMessage::class => $update]);
+
+        self::assertEquals(new MessageUpdate('m1', null, false, [], []), $update->received());
+    }
+
+    public function testAnUpdateRefusedOrNotFoundIsAUserError(): void
+    {
+        $query = self::query(
+            'mutation { updateMailMessage(input: {messageId: "m1", addLabels: ["Bills"], removeLabels: ["Old"]}) '
+            . '{ labels userErrors { path code message } } }',
+        );
+
+        self::assertSame(['data' => ['updateMailMessage' => ['labels' => null, 'userErrors' => [[
+            'path' => ['input', 'addLabels'],
+            'code' => 'INVALID',
+            'message' => 'no',
+        ]]]]], self::updated($query, new InvalidChange('addLabels', 'no')));
+        self::assertSame(['data' => ['updateMailMessage' => ['labels' => null, 'userErrors' => [[
+            'path' => null,
+            'code' => 'INVALID',
+            'message' => 'Nothing to change.',
+        ]]]]], self::updated($query, new InvalidChange(null, 'Nothing to change.')));
+        self::assertSame(['data' => ['updateMailMessage' => ['labels' => null, 'userErrors' => [[
+            'path' => ['input', 'addLabels'],
+            'code' => 'LABEL_NOT_FOUND',
+            'message' => 'No label named "Bills" (mail never makes labels).',
+        ]]]]], self::updated($query, new LabelNotFound('Bills')));
+        self::assertSame(['data' => ['updateMailMessage' => ['labels' => null, 'userErrors' => [[
+            'path' => ['input', 'removeLabels'],
+            'code' => 'LABEL_NOT_FOUND',
+            'message' => 'No label named "Old" (mail never makes labels).',
+        ]]]]], self::updated($query, new LabelNotFound('Old')));
+        self::assertSame(['data' => ['updateMailMessage' => ['labels' => null, 'userErrors' => [[
+            'path' => ['input', 'messageId'],
+            'code' => 'NOT_FOUND',
+            'message' => 'No message with that id.',
+        ]]]]], self::updated($query, new MessageNotFound('m1')));
+        self::assertSame(['data' => ['updateMailMessage' => ['labels' => null, 'userErrors' => [[
+            'path' => null,
+            'code' => 'MISSING_SCOPE',
+            'message' => 'The Gmail connection lacks a permission mail needs: connect it again with every scope.',
+        ]]]]], self::updated($query, new NotConnected('missing_scope')));
+    }
+
     public function testRenewingTheWatchAnswersTheStatusAndAProblem(): void
     {
         $watch = StandIn::giving(new NotConnected('failing'));
@@ -287,6 +359,11 @@ final class AdminGraphQLEndpointTest extends TestCase
     }
 
     /** The answer to a sendMail request, the use case giving what is given. */
+    private static function updated(ServerRequestInterface $query, object $given): mixed
+    {
+        return Responses::json(self::send($query, [UpdateMessage::class => StandIn::giving($given)]));
+    }
+
     private static function sent(ServerRequestInterface $query, object $given): mixed
     {
         return Responses::json(self::send($query, [SendMail::class => StandIn::giving($given)]));
