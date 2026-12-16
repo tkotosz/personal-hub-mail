@@ -196,6 +196,25 @@ final class HttpGmailTest extends TestCase
         self::assertSame("Fizetés\npénteken", $read->text);
     }
 
+    public function testUtf8LabelledAsLatin2IsKeptAsItIs(): void
+    {
+        $message = self::message();
+        $message['payload'] = [
+            'mimeType' => 'text/plain',
+            'headers' => [['name' => 'Content-Type', 'value' => 'text/plain; charset="iso-8859-2"']],
+            'body' => ['data' => self::base64url('Tisztelt Ügyfelünk! Számlája elkészült.')],
+        ];
+        $gmail = $this->gmail([
+            'GET /messages/m1?format=full' => [200, $message],
+            'GET /labels' => [200, ['labels' => []]],
+        ]);
+
+        $read = $gmail->message('m1');
+
+        self::assertInstanceOf(MailMessage::class, $read);
+        self::assertSame('Tisztelt Ügyfelünk! Számlája elkészült.', $read->text);
+    }
+
     public function testAMessageGmailDoesNotKnowIsNotFound(): void
     {
         $gmail = $this->gmail(['GET /messages/nope?format=full' => [404, ['error' => ['code' => 404]]]]);

@@ -170,7 +170,9 @@ final readonly class GmailMessage
     }
 
     /**
-     * A part's body as UTF-8 text.
+     * A part's body as UTF-8 text. A body already valid UTF-8 is kept as it is whatever single-byte
+     * charset it names: senders label UTF-8 as ISO-8859-2, and text really in such a charset is
+     * hardly ever valid UTF-8 once it has an accented letter.
      *
      * @param array<array-key, mixed> $part
      */
@@ -181,6 +183,10 @@ final readonly class GmailMessage
         $charset = preg_match('/charset="?([A-Za-z0-9_.:-]+)"?/i', $type, $match) === 1 && isset($match[1])
             ? strtoupper($match[1])
             : 'UTF-8';
+        $unicode = str_starts_with($charset, 'UTF') || str_starts_with($charset, 'UCS');
+        if (!$unicode && mb_check_encoding($text, 'UTF-8')) {
+            return $text;
+        }
         if ($charset !== 'UTF-8' && in_array($charset, array_map(strtoupper(...), mb_list_encodings()), true)) {
             $text = mb_convert_encoding($text, 'UTF-8', $charset);
         }
