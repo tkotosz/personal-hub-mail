@@ -25,6 +25,10 @@ final class AddressListTest extends TestCase
             '=?UTF-8?B?w4Fkw6Ft?= <adam@example.org>',
             [new Address('adam@example.org', 'Ádám')],
         ];
+        yield 'a plain UTF-8 name' => [
+            'Ádám Hódi <adam@example.org>',
+            [new Address('adam@example.org', 'Ádám Hódi')],
+        ];
         yield 'empty' => ['', []];
         yield 'no address' => ['undisclosed-recipients:;', []];
     }

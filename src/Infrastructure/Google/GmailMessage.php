@@ -46,7 +46,7 @@ final readonly class GmailMessage
             Json::string($message, 'threadId'),
             $from[0] ?? null,
             AddressList::parse($headers['to'] ?? ''),
-            trim(mb_decode_mimeheader($headers['subject'] ?? '')),
+            trim(EncodedWords::decode($headers['subject'] ?? '')),
             self::receivedAt($message),
             $labels,
             self::attachments($payload),

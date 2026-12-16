@@ -71,7 +71,7 @@ final readonly class AddressList
         if (strlen($name) >= 2 && $name[0] === '"' && $name[strlen($name) - 1] === '"') {
             $name = stripcslashes(substr($name, 1, -1));
         }
-        $name = trim(mb_decode_mimeheader($name));
+        $name = trim(EncodedWords::decode($name));
 
         return $address === '' ? null : new Address($address, $name === '' ? null : $name);
     }
