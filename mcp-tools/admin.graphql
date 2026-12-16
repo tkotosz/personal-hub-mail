@@ -25,6 +25,14 @@ mutation MailSaveAttachment($messageId: String!, $name: String!)
   }
 }
 
+mutation MailUpdate($messageId: String!, $inbox: Boolean, $read: Boolean, $addLabels: [String!] = [], $removeLabels: [String!] = [])
+@mcpTool(name: "mail_update", description: "Changes one message of the owner's Gmail (not its conversation) by its Gmail message id: inbox false archives it, true moves it back to the inbox; read true marks it read, false unread; addLabels / removeLabels: label names as mail_get shows them (a label that does not exist is refused: mail never makes labels). Give only what should change. Gives the message's labels afterwards; changing it into the state it is in already succeeds. Never trashes or deletes; everything it does can be undone in Gmail.") {
+  updateMailMessage(input: { messageId: $messageId, inbox: $inbox, read: $read, addLabels: $addLabels, removeLabels: $removeLabels }) {
+    messageId labels
+    userErrors { path code message }
+  }
+}
+
 mutation MailSend($to: [String!]!, $subject: String!, $text: String!, $attachments: [String!] = [])
 @mcpTool(name: "mail_send", confirm: "always", description: "Sends an email from the owner's Gmail to other people (it shows in Sent). to: 1 to 20 addresses; subject: one line; text: plain text; attachments: paths of files in the hub's files under mail/. It cannot be taken back: confirm the recipients and the text with the owner first. Not for notifying the owner (that is the notifier's job).") {
   sendMail(input: { to: $to, subject: $subject, text: $text, attachments: $attachments }) {

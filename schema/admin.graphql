@@ -102,6 +102,25 @@ type SendMailPayload {
   userErrors: [UserError!]!
 }
 
+input UpdateMailMessageInput {
+  messageId: String!
+  "false archives the message (takes it out of the inbox); true moves it back to the inbox; left out: as it is."
+  inbox: Boolean
+  "true marks the message read, false unread; left out: as it is."
+  read: Boolean
+  "Label names to add, as mailMessage shows them (a label that does not exist is refused: mail never makes labels)."
+  addLabels: [String!] = []
+  "Label names to take away."
+  removeLabels: [String!] = []
+}
+
+type UpdateMailMessagePayload {
+  messageId: String
+  "The message's label names afterwards."
+  labels: [String!]
+  userErrors: [UserError!]!
+}
+
 type RenewMailWatchPayload {
   status: MailStatus!
   userErrors: [UserError!]!
@@ -118,6 +137,14 @@ type Mutation {
   saveMailAttachment(input: SaveMailAttachmentInput!): SaveMailAttachmentPayload!
   "Sends mail from the owner's Gmail. It cannot be taken back."
   sendMail(input: SendMailInput!): SendMailPayload!
+  """
+  Changes one message (not its conversation) in the owner's Gmail: archive, back to the inbox,
+  read or unread, labels added or taken away. Changing it into the state it is in already succeeds.
+  Never trashes or deletes. userErrors: INVALID (nothing to change, a label both added and taken
+  away, trash/spam/drafts/sent/chats), LABEL_NOT_FOUND, NOT_FOUND, and the connection's problems
+  (MISSING_SCOPE: the connection lacks gmail.modify).
+  """
+  updateMailMessage(input: UpdateMailMessageInput!): UpdateMailMessagePayload!
   "Starts or renews the watch now, then reads the history once."
   renewMailWatch: RenewMailWatchPayload!
 }

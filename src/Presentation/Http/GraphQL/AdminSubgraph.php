@@ -14,19 +14,24 @@ use App\Application\ShowStatus\Data\MailStatus;
 use App\Application\ShowStatus\Data\StatusQuery;
 use App\Application\ShowStatus\ReadModel\AnnouncedMessage;
 use App\Application\ShowStatus\ShowStatus;
+use App\Application\UpdateMessage\Data\MessageUpdate;
+use App\Application\UpdateMessage\UpdateMessage;
 use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Application\WatchMailbox\WatchMailbox;
 use App\Domain\Address;
 use App\Domain\AttachmentInfo;
 use App\Domain\AttachmentNotFound;
 use App\Domain\FileNotFound;
+use App\Domain\InvalidChange;
 use App\Domain\InvalidMail;
+use App\Domain\LabelNotFound;
 use App\Domain\MailMessage;
 use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
 use App\Domain\SavedFile;
 use App\Domain\SentMail;
 use App\Domain\UnreadableMessage;
+use App\Domain\UpdatedMessage;
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
@@ -67,6 +72,7 @@ final class AdminSubgraph
                 'Query.mailMessage' => fn (mixed $root, array $args): ?array => $this->message($args),
                 'Mutation.saveMailAttachment' => fn (mixed $root, array $args): array => $this->saveAttachment($args),
                 'Mutation.sendMail' => fn (mixed $root, array $args): array => $this->send($args),
+                'Mutation.updateMailMessage' => fn (mixed $root, array $args): array => $this->update($args),
                 'Mutation.renewMailWatch' => fn (): array => $this->renew(),
             ],
         );
@@ -171,6 +177,56 @@ final class AdminSubgraph
                 'The mail could not be sent',
                 0,
                 $sent->exception,
+            ),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function update(array $args): array
+    {
+        $input = is_array($args['input'] ?? null) ? $args['input'] : [];
+        $add = self::strings($input['addLabels'] ?? null);
+        $updated = $this->pipelines->run(UpdateMessage::class, new MessageUpdate(
+            is_string($input['messageId'] ?? null) ? $input['messageId'] : '',
+            is_bool($input['inbox'] ?? null) ? $input['inbox'] : null,
+            is_bool($input['read'] ?? null) ? $input['read'] : null,
+            $add,
+            self::strings($input['removeLabels'] ?? null),
+        ));
+
+        return match (true) {
+            $updated instanceof UpdatedMessage => [
+                'messageId' => $updated->id,
+                'labels' => $updated->labels,
+                'userErrors' => [],
+            ],
+            $updated instanceof InvalidChange => self::failed(
+                $updated->field === null ? null : ['input', $updated->field],
+                'INVALID',
+                $updated->reason,
+            ),
+            $updated instanceof LabelNotFound => self::failed(
+                ['input', in_array($updated->name, $add, true) ? 'addLabels' : 'removeLabels'],
+                'LABEL_NOT_FOUND',
+                "No label named \"$updated->name\" (mail never makes labels).",
+            ),
+            $updated instanceof MessageNotFound => self::failed(
+                ['input', 'messageId'],
+                'NOT_FOUND',
+                'No message with that id.',
+            ),
+            $updated instanceof NotConnected => self::failed(
+                null,
+                strtoupper($updated->reason),
+                self::notConnected($updated),
+            ),
+            $updated instanceof BrokenPipe => throw new RuntimeException(
+                'The message could not be changed',
+                0,
+                $updated->exception,
             ),
         };
     }

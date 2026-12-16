@@ -2,10 +2,11 @@
 # connects Gmail on the admin app's Connections screen and grants it to mail.
 uses:
   gmail:
-    # readonly: the history, the messages and their attachments (metadata would give headers
-    # only); send: mail_send
+    # modify: the history, the messages and their attachments, and mail_update's label changes
+    # (it covers everything readonly allows; metadata would give headers only; never the full
+    # mail.google.com: nothing deletes mail for good); send: mail_send
     scopes:
-      - https://www.googleapis.com/auth/gmail.readonly
+      - https://www.googleapis.com/auth/gmail.modify
       - https://www.googleapis.com/auth/gmail.send
 providers:
   gmail:

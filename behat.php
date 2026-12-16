@@ -9,6 +9,7 @@ use App\Tests\Application\ReadNewMailContext;
 use App\Tests\Application\SaveAttachmentContext;
 use App\Tests\Application\SendMailContext;
 use App\Tests\Application\TakePushContext;
+use App\Tests\Application\UpdateMessageContext;
 use App\Tests\Application\WatchMailboxContext;
 use App\Tests\TestContainer;
 use Behat\Config\Config;
@@ -34,6 +35,7 @@ return new Config()->withProfile(
             SaveAttachmentContext::class,
             SendMailContext::class,
             GetMessageContext::class,
+            UpdateMessageContext::class,
             ForgetAnnouncedContext::class,
         ),
     ),

@@ -4,7 +4,8 @@ The [personal-hub](https://github.com/tkotosz/personal-hub) app for the owner's 
 mail arrives, Gmail tells the hub within seconds (Gmail's push, no polling), and mail announces
 each new message once as the event `mail.message.received`, so the owner's automations rules can
 react ("when an electricity bill arrives, put its PDF into the bills import folder"). It also
-reads a message, saves an attachment to the hub's files, and sends mail from the owner's Gmail.
+reads a message, saves an attachment to the hub's files, archives or labels a message, and sends
+mail from the owner's Gmail.
 Headless: Claude's tools `mail_*` and the admin app's Mail screen. Built with the
 [Turnout](https://turnout.readthedocs.io/) framework.
 
@@ -61,6 +62,12 @@ without a call first; the body is never in the event (`mail_get` reads it).
 - `mail_save_attachment` (`saveMailAttachment`): an attachment to
   `mail/attachments/<yyyy-mm>/<message id>/<name>` in the hub's files; saving it again gives the
   same file. A rule moves it on with `files_move`.
+- `mail_update` (`updateMailMessage`): one message (not its conversation) archived (`inbox:
+  false`) or moved back to the inbox, marked read or unread, labels added or taken away by name (a
+  label that does not exist is `LABEL_NOT_FOUND`: mail never makes labels). Gives the labels
+  afterwards; a change into the state the message is in already succeeds, so a retried rule step is
+  harmless. Never trashes or deletes, and trash, spam, drafts, sent mail and chats are left to
+  Gmail. A change is no new mail: nothing is announced.
 - `mail_send` (`sendMail`), marked `confirm: "always"`: mail to 1 to 20 addresses, a subject, plain
   text, files from `mail/` attached (at most 10, 18 MB in all). Notifying the owner is the
   notifier's job, not this.
@@ -90,7 +97,10 @@ Then `~/.config/personal-hub/mail-push.env` (private, never in git) holds
 `MAIL_PUSH_SENDER=gmail-push-sender@<project>.iam.gserviceaccount.com`; `make deploy` writes them
 into the server's `.env`. The connection: on the admin app's Connections screen, a connection
 "Gmail" of the provider `gmail` (`public/connections.yaml`) with a client of the same project,
-both scopes (`gmail.readonly`, `gmail.send`), granted to mail. Use stays well inside Pub/Sub's
+the scopes `gmail.modify` (reading and label changes; it covers what `gmail.readonly` allows) and
+`gmail.send`, granted to mail. A connection made before `mail_update` (with `gmail.readonly` and
+`gmail.send`) keeps reading and sending; `mail_update` answers `MISSING_SCOPE` until the owner
+makes a new connection with `gmail.modify` too and grants it to mail. Use stays well inside Pub/Sub's
 free 10 GiB a month.
 
 ## Running it

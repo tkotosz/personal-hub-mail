@@ -56,6 +56,17 @@ interface Gmail
         string $name,
     ): AttachmentContent|MessageNotFound|AttachmentNotFound|NotConnected;
 
+    /**
+     * Changes one message's labels (not its conversation's) by label name; a change into the state
+     * the message is already in changes nothing. Gives the message's labels afterwards.
+     *
+     * @throws RuntimeException Gmail is down
+     */
+    public function update(
+        string $messageId,
+        LabelChange $change,
+    ): UpdatedMessage|MessageNotFound|LabelNotFound|NotConnected;
+
     /** @throws RuntimeException Gmail is down or refused the message */
     public function send(OutgoingMail $mail): SentMail|NotConnected;
 }
