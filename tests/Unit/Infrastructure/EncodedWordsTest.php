@@ -14,7 +14,7 @@ final class EncodedWordsTest extends TestCase
     public static function texts(): iterable
     {
         yield 'plain ASCII' => ['Your statement', 'Your statement'];
-        yield 'plain UTF-8 stays as it is' => ['Új számlája. Küldi: Hódmezővásárhely', 'Új számlája. Küldi: Hódmezővásárhely'];
+        yield 'plain UTF-8 stays as it is' => ['Új számla: Hódmezővásárhely', 'Új számla: Hódmezővásárhely'];
         yield 'a base64 word' => ['=?UTF-8?B?w4Fkw6Ft?=', 'Ádám'];
         yield 'a quoted-printable word in Latin-2' => ['=?ISO-8859-2?Q?Sz=E1mla?=', 'Számla'];
         yield 'words joined across white space' => ['=?UTF-8?Q?Sz=C3=A1m?= =?UTF-8?Q?la?=', 'Számla'];
