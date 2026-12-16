@@ -3,12 +3,6 @@
     "description": "personal-hub app: the owner's Gmail in the hub, new mail as events (Gmail push), sending",
     "type": "project",
     "license": "MIT",
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/tkotosz/turnout-opentelemetry"
-        }
-    ],
     "require": {
         "php": ">=8.4",
         "ext-amqp": "*",
