@@ -18,8 +18,8 @@ use Turnout\Pipeline\Pipeline;
 
 /**
  * The service over HTTP: on the platform's network its GraphQL subgraph, its tool file and the
- * contract's operations endpoints; from outside only Gmail's push (`/hooks/gmail`, the one route
- * compose.yaml gives the proxy); then a request no route takes (404), and an exception (500).
+ * contract's operations endpoints; from outside only Gmail's push (`/hooks/gmail`, the one
+ * route the hub opens to it); then a request no route takes (404), and an exception (500).
  */
 final readonly class Api implements Application
 {

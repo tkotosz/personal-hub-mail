@@ -231,7 +231,8 @@ final class StoresTest extends TestCase
         $announcements->changed(new UpdatedMessage('m1', ['Bills']), $change);
         $announcements->sent(new SentMail('m2'));
 
-        $rows = $pdo->query('SELECT event FROM outbox ORDER BY recorded_at, id');
+        // by type: the events of one change are recorded at the same moment, in no order of their own
+        $rows = $pdo->query("SELECT event FROM outbox ORDER BY event::jsonb ->> 'type'");
         self::assertNotFalse($rows);
         $events = array_map(static function (mixed $event): array {
             $event = json_decode(is_string($event) ? $event : '', true);
