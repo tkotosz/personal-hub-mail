@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Application\ShowStatus\ReadModel\RecentMessages;
+use App\Domain\Announcements;
 use App\Domain\Files;
 use App\Domain\Gmail;
 use App\Domain\MailboxState;
@@ -13,6 +14,7 @@ use App\Infrastructure\Files\HttpFiles;
 use App\Infrastructure\Google\GooglePushSender;
 use App\Infrastructure\Google\HttpGmail;
 use App\Infrastructure\Postgres\Connection;
+use App\Infrastructure\Postgres\PostgresAnnouncements;
 use App\Infrastructure\Postgres\PostgresMailbox;
 use App\Infrastructure\Postgres\PostgresReceivedMessages;
 use App\Presentation\Cli\Cli;
@@ -75,6 +77,7 @@ return [
     MailboxState::class => PostgresMailbox::class,
     ReceivedMessages::class => PostgresReceivedMessages::class,
     RecentMessages::class => PostgresReceivedMessages::class,
+    Announcements::class => PostgresAnnouncements::class,
     ClockInterface::class => SystemClock::class,
     // the owner's Gmail with the token of the connection granted to mail (personal-hub's
     // connections service), the Pub/Sub topic its watch announces to, and the push's sender

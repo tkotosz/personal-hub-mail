@@ -12,7 +12,9 @@ Feature: Update a message
       harmless.
     - Something must change, and no label is both added and taken away.
     - Trash, spam, drafts, sent mail and chats are left to Gmail: mail never trashes or deletes.
-    - A change is not new mail: it announces nothing.
+    - A change is not new mail: it is never announced as received.
+    - A message archived, and labels added or taken away, are told to the hub; reading a message and
+      moving it back to the inbox are not.
 
   Background:
     Given the hub watches the mailbox
@@ -62,12 +64,36 @@ Feature: Update a message
       |       | TRASH |        | addLabels    |
       |       |       | spam   | removeLabels |
 
-  Scenario: A change announces nothing
+  Scenario: A change is no new mail
     Given the worker read new mail
     When the owner archives "m1" and marks it read
     And Gmail announces the change
     And the worker reads new mail
     Then the announcements are "m1"
+
+  Scenario Outline: The hub is told what changed
+    Given the label "Bills" exists
+    When the owner changes "m1" with:
+      | inbox        | <inbox>  |
+      | read         | <read>   |
+      | addLabels    | <add>    |
+      | removeLabels | <remove> |
+    Then the hub is told "<told>"
+
+    Examples:
+      | inbox | read | add   | remove           | told                                         |
+      | false | true |       |                  | mail.message.archived                        |
+      |       |      |       | inbox            | mail.message.archived                        |
+      |       |      | Bills | CATEGORY_UPDATES | mail.message.labeled                         |
+      | false |      | Bills |                  | mail.message.archived, mail.message.labeled  |
+      |       | true |       |                  |                                              |
+      | true  |      |       |                  |                                              |
+
+  Scenario: A change that could not be made is not told
+    When the owner changes "m1" with:
+      | inbox     | false |
+      | addLabels | Bills |
+    Then the hub is told ""
 
   Scenario: A message that is not there is not found
     When the owner archives "nothing" and marks it read

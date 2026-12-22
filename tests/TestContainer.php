@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Tests;
 
 use App\Application\ShowStatus\ReadModel\RecentMessages;
+use App\Domain\Announcements;
 use App\Domain\Files;
 use App\Domain\Gmail;
 use App\Domain\MailboxState;
 use App\Domain\PushSender;
 use App\Domain\ReceivedMessages;
+use App\Infrastructure\InMemory\InMemoryAnnouncements;
 use App\Infrastructure\InMemory\InMemoryMailbox;
 use App\Infrastructure\InMemory\InMemoryReceivedMessages;
 use App\Tests\Doubles\SettableClock;
@@ -49,6 +51,7 @@ final class TestContainer
         $clock = new SettableClock();
         $mailbox = new InMemoryMailbox();
         $received = new InMemoryReceivedMessages();
+        $announcements = new InMemoryAnnouncements();
         $gmail = new StandInGmail($clock);
         $files = new StandInFiles();
 
@@ -60,6 +63,8 @@ final class TestContainer
             InMemoryReceivedMessages::class => $received,
             ReceivedMessages::class => $received,
             RecentMessages::class => $received,
+            InMemoryAnnouncements::class => $announcements,
+            Announcements::class => $announcements,
             StandInGmail::class => $gmail,
             Gmail::class => $gmail,
             StandInFiles::class => $files,

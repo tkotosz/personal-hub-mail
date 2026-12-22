@@ -34,7 +34,7 @@ Headless: Claude's tools `mail_*` and the admin app's Mail screen. Built with th
 mail keeps no copy of a message: only the mailbox's state (history point, watch, last problem)
 and the ids of the messages announced, for 30 days.
 
-## The event
+## The events
 
 `mail.message.received`, `subject` = Gmail's message id, `data`:
 
@@ -54,6 +54,17 @@ and the ids of the messages announced, for 30 days.
 More than the hub's usual thin event, so a rule's `check` can test sender, subject and labels
 without a call first; the body is never in the event (`mail_get` reads it).
 
+What mail itself changed in the mailbox is announced too, `subject` = the message's id; never what
+the owner does in Gmail:
+
+- `mail.message.archived` `{ "id" }`: it left the inbox;
+- `mail.message.labeled` `{ "id", "added", "removed" }`: labels added or taken away, by name;
+- `mail.message.sent` `{ "id" }`: mail sent.
+
+Marking a message read or unread, or moving it back to the inbox, announces nothing. Gmail made the
+change by then, so an event that cannot be recorded is lost (a warning in the log), and the change
+still succeeds: a caller told otherwise would send the same mail again.
+
 ## Tools and API
 
 - `mail_status` (`mailStatus`): the problem, the watch and its expiry, the last push and read,
@@ -67,7 +78,7 @@ without a call first; the body is never in the event (`mail_get` reads it).
   label that does not exist is `LABEL_NOT_FOUND`: mail never makes labels). Gives the labels
   afterwards; a change into the state the message is in already succeeds, so a retried rule step is
   harmless. Never trashes or deletes, and trash, spam, drafts, sent mail and chats are left to
-  Gmail. A change is no new mail: nothing is announced.
+  Gmail. A change is no new mail: it is never announced as received.
 - `mail_send` (`sendMail`), marked `confirm: "always"`: mail to 1 to 20 addresses, a subject, plain
   text, files from `mail/` attached (at most 10, 18 MB in all). Notifying the owner is the
   notifier's job, not this.
