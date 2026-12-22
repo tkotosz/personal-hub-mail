@@ -1,26 +1,10 @@
-# The service's tasks. `make test` and `make lint` run on their own (compose.dev.yaml); `make up`
-# joins personal-hub's running platform (../personal-hub, or PLATFORM_DIR).
+# mail's tasks. They need only Docker.
 export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
-PLATFORM_DIR ?= ../personal-hub
-COMPOSE := docker compose --env-file .env.docker
 DEV := docker compose -f compose.dev.yaml
 RUN := $(DEV) run --rm --no-TTY
 
-.PHONY: setup up down logs test lint check dev-down deploy
-
-setup: ## Create .env.docker with the service's database and broker user (in the running platform)
-	PLATFORM_DIR=$(PLATFORM_DIR) bin/setup
-
-up: setup ## Build and start the service next to the platform, then compose the gateways' schemas
-	$(COMPOSE) up -d --build --wait mail mail-migrate mail-worker
-	$(MAKE) -C $(PLATFORM_DIR) compose-schema
-
-down: ## Stop the service (its data stays in the platform's database)
-	$(COMPOSE) down
-
-logs:
-	$(COMPOSE) logs -f
+.PHONY: test lint check dev-down
 
 test: ## Behat and PHPUnit against a PostgreSQL of its own (no platform needed)
 	$(DEV) build -q mail-dev
@@ -34,6 +18,3 @@ check: test lint
 
 dev-down: ## Stop the standalone PostgreSQL
 	$(DEV) --profile tools down -v
-
-deploy: ## Deploy the latest main commit to the server once its image is on Docker Hub
-	PLATFORM_DIR=$(PLATFORM_DIR) bin/deploy

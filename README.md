@@ -103,10 +103,9 @@ gcloud pubsub subscriptions create gmail-push-hub --project <project> --topic gm
   --expiration-period=never --ack-deadline=10
 ```
 
-Then `~/.config/personal-hub/mail-push.env` (private, never in git) holds
-`MAIL_PUBSUB_TOPIC=projects/<project>/topics/gmail-push` and
-`MAIL_PUSH_SENDER=gmail-push-sender@<project>.iam.gserviceaccount.com`; `make deploy` writes them
-into the server's `.env`. The connection: on the admin app's Connections screen, a connection
+Then the service gets `MAIL_PUBSUB_TOPIC=projects/<project>/topics/gmail-push` and
+`MAIL_PUSH_SENDER=gmail-push-sender@<project>.iam.gserviceaccount.com` (private: they name the
+project, so never in git; where the hub keeps them: its `docs/operations.md`, "Services"). The connection: on the admin app's Connections screen, a connection
 "Gmail" of the provider `gmail` (`public/connections.yaml`) with a client of the same project,
 the scopes `gmail.modify` (reading and label changes; it covers what `gmail.readonly` allows) and
 `gmail.send`, granted to mail. A connection made before `mail_update` (with `gmail.readonly` and
@@ -114,26 +113,47 @@ the scopes `gmail.modify` (reading and label changes; it covers what `gmail.read
 makes a new connection with `gmail.modify` too and grants it to mail. Use stays well inside Pub/Sub's
 free 10 GiB a month.
 
-## Running it
-
-personal-hub runs beside it (`../personal-hub`, `make up` there):
+## Working on it
 
 ```sh
-make up        # .env.docker with its database, broker user and token (bin/add-service), build, start, compose the schemas
-make test      # Behat and PHPUnit in containers, with a PostgreSQL of its own (ports 59300-59399)
+make test      # Behat and PHPUnit, with a PostgreSQL of their own
 make lint      # PHPStan (level max, the layers) and PHPCS
-make down
-make deploy    # the latest main commit to the server, once its image is on Docker Hub
+make dev-down  # stop their PostgreSQL
 ```
 
-Locally Gmail's push is not set up: the watch says `NOT_CONFIGURED`. In personal-hub,
-`make contract-verify` checks it with the other services.
+They need only Docker. To run a checkout on a local personal-hub: `make dev service=mail` there; its
+`make contract-verify` checks the service with the others. There
+Gmail's push is not set up: the watch says `NOT_CONFIGURED`.
+
+## The image
+
+`tkotosz/personal-hub-mail:X.Y.Z`, published by the release `vX.Y.Z`. HTTP on port 8080: `/graphql/admin`, `/mcp-tools/admin.graphql`, `/connections.yaml`, `/health`, `/metrics`; Gmail's push on
+`/hooks/gmail`.
+
+| Setting | What it is |
+|---|---|
+| `DATABASE_URL` | PostgreSQL, `postgresql://user:password@host:5432/database` |
+| `MESSAGE_BROKER_URL` | RabbitMQ with the events exchange, `amqp://user:password@host:5672/%2f` |
+| `SERVICE_TOKEN` | Its identity towards connections and files |
+| `CONNECTIONS_URL` | The hub's connections, `http://connections:8080` |
+| `FILES_URL` | The hub's files, `http://files:8080` |
+| `MAIL_PUBSUB_TOPIC`, `MAIL_PUSH_SENDER` | Gmail's push (above); empty: off |
+| `MAIL_PUSH_AUDIENCE` | The public address of `/hooks/gmail`, which each push is signed for |
+| `OTEL_*` | OpenTelemetry's own settings; off without `OTEL_PHP_AUTOLOAD_ENABLED=true` |
+
+| Command | When |
+|---|---|
+| (the image's own) | The HTTP server |
+| `vendor/bin/turnout db:migrate` | Once before each new version starts |
+| `vendor/bin/turnout worker:run` | Always running: sends the events, takes the ones it listens to, runs the scheduled jobs |
+
+It writes to `/tmp` and to `/app/var/traces` ("Failed runs"), the volume `mail-traces` on the hub.
 
 ## Failed runs
 
 A run where a step threw (a request, Gmail's push included, a command, a use case run from a
 resolver, the event handler or the worker) is kept as a file in `var/traces/`, on the volume
-`mail-traces` (`compose.yaml`; it lasts across deploys, in `/opt/services/mail` on the server too).
+`mail-traces` (it lasts across versions).
 Only the failed runs, without values (nothing of a message is kept): what ran, on which rail, how
 long, and what threw where. At most 200 a pipeline, the oldest removed first. The tests keep none.
 
@@ -142,17 +162,15 @@ the monitoring (`turnout.run_id`): every run and each of its stages is a span
 (`tkotosz/turnout-opentelemetry`), nested in the request's or the event's span. The run's file is
 `var/traces/<pipeline>/<runId>.json`, its pipeline's document in `var/traces/_pipelines/`.
 
-To replay one, copy the pipeline's folder and `_pipelines/` from the server (personal-hub's
-`bin/run-fetch <service> <run id>` copies them into its `var/runs/<service>/`), then, here, on
-the host:
+To replay one, copy the pipeline's folder and `_pipelines/` from where it runs (personal-hub's
+`bin/run-fetch mail <run id>` does, and prints the folder), then, here, on the host:
 
 ```sh
-vendor/bin/turnout view --traces ../personal-hub/var/runs/mail   # on boards, in the browser
-vendor/bin/turnout run <run id> --traces ../personal-hub/var/runs/mail   # as text
+vendor/bin/turnout view --traces <that folder>   # on boards, in the browser
+vendor/bin/turnout run <run id> --traces <that folder>   # as text
 ```
 
-Locally (`make up`) the runs stay in the local volume: `docker compose --env-file .env.docker exec
-mail vendor/bin/turnout runs --failed`.
+In a running container: `vendor/bin/turnout runs --failed`.
 
 ## Layout and tests
 

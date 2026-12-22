@@ -1,9 +1,18 @@
 # mail: a personal-hub app built with Turnout
 
 See `README.md` for how it is laid out, run and checked. It meets personal-hub's service contract
-(`../personal-hub/docs/architecture.md`, section 7, and `contract/`); `make contract-verify` in
-personal-hub checks it. Everything runs in containers (`make up`, `make test`, `make lint`): the
-image has the PHP extensions the service needs (amqp, pdo_pgsql, opentelemetry).
+(its `docs/architecture.md`, section 7, and `contract/`); `make contract-verify` in
+personal-hub checks it. Everything runs in containers (`make test`, `make lint`), and needs only
+Docker. The image has the PHP extensions the service needs (amqp, pdo_pgsql, opentelemetry).
+
+**This repository builds a Docker image and knows nothing of where or how it runs.** What the image accepts is
+in the README ("The image"): keep it in step with the code. Which version runs, with which settings,
+containers, labels and volumes, is decided in personal-hub (`services/mail.yaml`), and so is running this
+checkout on the local hub (there: `make dev service=mail`).
+
+**A release** is a GitHub release `vX.Y.Z` on `main` (`gh release create v1.2.3 --generate-notes`): it runs the
+checks and publishes `tkotosz/personal-hub-mail:X.Y.Z`, once; the tag is the only version. Its notes say
+when a release needs a new setting, container or event label, which then changes in personal-hub with the version.
 
 - Hub conventions as plain code: `src/Presentation/Http/GraphQL/` (the subgraph, resolvers
   running use cases; expected problems as `userErrors`, a `BrokenPipe` as a GraphQL error),
@@ -26,7 +35,7 @@ image has the PHP extensions the service needs (amqp, pdo_pgsql, opentelemetry).
   what counts as new mail (`src/Domain/NewMail.php`) changes `features/read_new_mail.feature` and
   the README.
 - Nothing of the owner's mail is logged, kept or put in a test: tests use made-up messages.
-- The labels in `compose.yaml` describe the service to the platform (personal-hub
+- The labels in personal-hub's `services/mail.yaml` describe the service to the platform (its
   `contract/labels.md`): keep `personal-hub.events.publishes` / `.consumes` in step with what the
   code records and with `Subscriptions`; a volume a container writes to, besides
   `<service>-cache`, is listed in `personal-hub.writable-volumes` (the traces' volume is).
@@ -91,8 +100,8 @@ image has the PHP extensions the service needs (amqp, pdo_pgsql, opentelemetry).
 ## Finding your way
 
 Read the service's shape and its runs as text before opening files (`vendor/bin/turnout`, on the
-host after `composer install`, or in the dev container: `docker compose -f compose.dev.yaml run --rm
---no-deps mail-dev vendor/bin/turnout …`; on the host, PHP warns that the opentelemetry extension is
+host after `composer install`, or in the dev container: `docker compose -f compose.dev.yaml run --rm --no-deps mail-dev
+vendor/bin/turnout …`; on the host, PHP warns that the opentelemetry extension is
 missing: harmless here):
 
 - `vendor/bin/turnout map`: every route and console command, one block each: its stages with their

@@ -14,7 +14,7 @@ use Turnout\Pipeline\Pipeline;
 
 /**
  * POST /hooks/gmail: Gmail's push, through Google Pub/Sub, on the public API address (mail's own
- * route, compose.yaml). 204 at once when the push is the hub subscription's (the worker reads the
+ * route there). 204 at once when the push is the hub subscription's (the worker reads the
  * history); 401 when it is not. A store that is down is a 500, and Pub/Sub sends the push again.
  */
 final readonly class GmailPushEndpoint
