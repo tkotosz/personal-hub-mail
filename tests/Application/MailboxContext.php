@@ -12,6 +12,7 @@ use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Application\WatchMailbox\WatchMailbox;
 use App\Domain\MessageNotFound;
 use App\Domain\NotConnected;
+use App\Infrastructure\InMemory\InMemoryAnnouncements;
 use App\Infrastructure\InMemory\InMemoryMailbox;
 use App\Infrastructure\InMemory\InMemoryReceivedMessages;
 use App\Tests\Doubles\SettableClock;
@@ -37,9 +38,16 @@ final class MailboxContext implements Context
         private readonly StandInGmail $gmail,
         private readonly InMemoryMailbox $mailbox,
         private readonly InMemoryReceivedMessages $received,
+        private readonly InMemoryAnnouncements $announcements,
         private readonly SettableClock $clock,
         private readonly LastResult $lastResult,
     ) {
+    }
+
+    #[Then('the hub is told :types')]
+    public function theHubIsTold(string $types): void
+    {
+        Assert::same(implode(', ', array_column($this->announcements->made, 0)), $types);
     }
 
     #[Given('the hub watches the mailbox')]

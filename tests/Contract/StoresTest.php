@@ -8,20 +8,26 @@ use App\Application\ShowStatus\ReadModel\RecentMessages;
 use App\Domain\Address;
 use App\Domain\AttachmentInfo;
 use App\Domain\HistoryId;
+use App\Domain\LabelChange;
 use App\Domain\MailboxState;
 use App\Domain\MailMessage;
 use App\Domain\ReceivedMessages;
+use App\Domain\SentMail;
+use App\Domain\UpdatedMessage;
 use App\Domain\WatchStarted;
 use App\Infrastructure\InMemory\InMemoryMailbox;
 use App\Infrastructure\InMemory\InMemoryReceivedMessages;
 use App\Infrastructure\Postgres\Connection;
+use App\Infrastructure\Postgres\PostgresAnnouncements;
 use App\Infrastructure\Postgres\PostgresMailbox;
 use App\Infrastructure\Postgres\PostgresReceivedMessages;
+use App\Tests\Support\TestLogger;
 use Closure;
 use LogicException;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 use Safe\DateTimeImmutable;
 use Tkotosz\CloudEventsOutbox\EventRecorder;
 use Tkotosz\CloudEventsOutbox\Pdo\PdoOutbox;
@@ -209,6 +215,47 @@ final class StoresTest extends TestCase
             [new AttachmentInfo('bill.pdf', 'application/pdf', 1234)],
             'Pay by Friday',
         );
+    }
+
+    public function testWhatChangedIsRecordedWithoutWhatTheMailSays(): void
+    {
+        $pdo = self::postgres();
+        $announcements = new PostgresAnnouncements(
+            $pdo,
+            new EventRecorder(new PdoOutbox($pdo), 'mail'),
+            new NullLogger(),
+        );
+        $change = LabelChange::from(false, true, ['Bills'], ['CATEGORY_UPDATES']);
+        self::assertInstanceOf(LabelChange::class, $change);
+
+        $announcements->changed(new UpdatedMessage('m1', ['Bills']), $change);
+        $announcements->sent(new SentMail('m2'));
+
+        $rows = $pdo->query('SELECT event FROM outbox ORDER BY recorded_at, id');
+        self::assertNotFalse($rows);
+        $events = array_map(static function (mixed $event): array {
+            $event = json_decode(is_string($event) ? $event : '', true);
+            self::assertIsArray($event);
+
+            return [$event['type'] ?? null, $event['subject'] ?? null, $event['data'] ?? null];
+        }, $rows->fetchAll(PDO::FETCH_COLUMN));
+        self::assertSame([
+            ['mail.message.archived', 'm1', ['id' => 'm1']],
+            ['mail.message.labeled', 'm1', ['id' => 'm1', 'added' => ['Bills'], 'removed' => ['CATEGORY_UPDATES']]],
+            ['mail.message.sent', 'm2', ['id' => 'm2']],
+        ], $events);
+    }
+
+    public function testMailSentStaysSentWhenItCannotBeAnnounced(): void
+    {
+        $pdo = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $logger = new TestLogger();
+
+        new PostgresAnnouncements($pdo, new EventRecorder(new PdoOutbox($pdo), 'mail'), $logger)
+            ->sent(new SentMail('m2'));
+
+        self::assertCount(1, $logger->warnings, 'it is logged, and nothing thrown');
+        self::assertFalse($pdo->inTransaction());
     }
 
     private static function watch(string $historyId, string $expiresAt): WatchStarted
