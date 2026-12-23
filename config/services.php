@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Application\ShowStatus\ReadModel\RecentMessages;
 use App\Domain\Announcements;
+use App\Domain\Conversations;
 use App\Domain\Files;
 use App\Domain\Gmail;
 use App\Domain\MailboxState;
@@ -11,7 +12,9 @@ use App\Domain\PushSender;
 use App\Domain\ReceivedMessages;
 use App\Infrastructure\Events\CorrelationIdExtension;
 use App\Infrastructure\Files\HttpFiles;
+use App\Infrastructure\Google\GmailApi;
 use App\Infrastructure\Google\GooglePushSender;
+use App\Infrastructure\Google\HttpConversations;
 use App\Infrastructure\Google\HttpGmail;
 use App\Infrastructure\Postgres\Connection;
 use App\Infrastructure\Postgres\PostgresAnnouncements;
@@ -89,10 +92,10 @@ return [
         $optional($c, 'CONNECTIONS_URL', 'http://connections:8080'),
     ),
     Gmail::class => static fn (Container $c): Gmail => new HttpGmail(
-        $c->get(HttpClientInterface::class),
-        $c->get(Connections::class),
+        $c->get(GmailApi::class),
         $optional($c, 'MAIL_PUBSUB_TOPIC'),
     ),
+    Conversations::class => HttpConversations::class,
     PushSender::class => static fn (Container $c): PushSender => new GooglePushSender(
         $c->get(HttpClientInterface::class),
         $optional($c, 'MAIL_PUSH_AUDIENCE'),

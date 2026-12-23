@@ -6,6 +6,7 @@ namespace App\Tests;
 
 use App\Application\ShowStatus\ReadModel\RecentMessages;
 use App\Domain\Announcements;
+use App\Domain\Conversations;
 use App\Domain\Files;
 use App\Domain\Gmail;
 use App\Domain\MailboxState;
@@ -15,6 +16,7 @@ use App\Infrastructure\InMemory\InMemoryAnnouncements;
 use App\Infrastructure\InMemory\InMemoryMailbox;
 use App\Infrastructure\InMemory\InMemoryReceivedMessages;
 use App\Tests\Doubles\SettableClock;
+use App\Tests\Doubles\StandInConversations;
 use App\Tests\Doubles\StandInFiles;
 use App\Tests\Doubles\StandInGmail;
 use App\Tests\Doubles\StandInPushSender;
@@ -53,6 +55,7 @@ final class TestContainer
         $received = new InMemoryReceivedMessages();
         $announcements = new InMemoryAnnouncements();
         $gmail = new StandInGmail($clock);
+        $conversations = new StandInConversations($gmail);
         $files = new StandInFiles();
 
         return Kernel::boot(dirname(__DIR__), [
@@ -67,6 +70,8 @@ final class TestContainer
             Announcements::class => $announcements,
             StandInGmail::class => $gmail,
             Gmail::class => $gmail,
+            StandInConversations::class => $conversations,
+            Conversations::class => $conversations,
             StandInFiles::class => $files,
             Files::class => $files,
             PushSender::class => new StandInPushSender(),

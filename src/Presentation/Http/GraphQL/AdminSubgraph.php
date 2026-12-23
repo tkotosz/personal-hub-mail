@@ -18,8 +18,6 @@ use App\Application\UpdateMessage\Data\MessageUpdate;
 use App\Application\UpdateMessage\UpdateMessage;
 use App\Application\WatchMailbox\Data\WatchRequest;
 use App\Application\WatchMailbox\WatchMailbox;
-use App\Domain\Address;
-use App\Domain\AttachmentInfo;
 use App\Domain\AttachmentNotFound;
 use App\Domain\FileNotFound;
 use App\Domain\InvalidChange;
@@ -32,8 +30,6 @@ use App\Domain\SavedFile;
 use App\Domain\SentMail;
 use App\Domain\UnreadableMessage;
 use App\Domain\UpdatedMessage;
-use DateTimeImmutable;
-use DateTimeZone;
 use RuntimeException;
 use Tkotosz\GraphQLFederation\Subgraph;
 use Turnout\Pipeline\BrokenPipe;
@@ -74,6 +70,7 @@ final class AdminSubgraph
                 'Mutation.sendMail' => fn (mixed $root, array $args): array => $this->send($args),
                 'Mutation.updateMailMessage' => fn (mixed $root, array $args): array => $this->update($args),
                 'Mutation.renewMailWatch' => fn (): array => $this->renew(),
+                ...new ConversationFields($this->pipelines)->resolvers(),
             ],
         );
     }
@@ -104,7 +101,7 @@ final class AdminSubgraph
             $message instanceof UnreadableMessage => throw new RuntimeException(
                 "Gmail's answer for the message could not be read",
             ),
-            $message instanceof NotConnected => throw new RuntimeException(self::notConnected($message)),
+            $message instanceof NotConnected => throw new RuntimeException(Values::notConnected($message)),
             $message instanceof BrokenPipe => throw new RuntimeException(
                 'The message could not be read from Gmail',
                 0,
@@ -140,7 +137,7 @@ final class AdminSubgraph
             $saved instanceof NotConnected => self::failed(
                 null,
                 strtoupper($saved->reason),
-                self::notConnected($saved),
+                Values::notConnected($saved),
             ),
             $saved instanceof BrokenPipe => throw new RuntimeException(
                 'The attachment could not be saved',
@@ -158,10 +155,10 @@ final class AdminSubgraph
     {
         $input = is_array($args['input'] ?? null) ? $args['input'] : [];
         $sent = $this->pipelines->run(SendMail::class, new MailToSend(
-            self::strings($input['to'] ?? null),
+            Values::strings($input['to'] ?? null),
             is_string($input['subject'] ?? null) ? $input['subject'] : '',
             is_string($input['text'] ?? null) ? $input['text'] : '',
-            self::strings($input['attachments'] ?? null),
+            Values::strings($input['attachments'] ?? null),
         ));
 
         return match (true) {
@@ -172,7 +169,7 @@ final class AdminSubgraph
                 'NOT_FOUND',
                 "No file at $sent->path that mail may read (its own folder, mail/).",
             ),
-            $sent instanceof NotConnected => self::failed(null, strtoupper($sent->reason), self::notConnected($sent)),
+            $sent instanceof NotConnected => self::failed(null, strtoupper($sent->reason), Values::notConnected($sent)),
             $sent instanceof BrokenPipe => throw new RuntimeException(
                 'The mail could not be sent',
                 0,
@@ -188,13 +185,13 @@ final class AdminSubgraph
     private function update(array $args): array
     {
         $input = is_array($args['input'] ?? null) ? $args['input'] : [];
-        $add = self::strings($input['addLabels'] ?? null);
+        $add = Values::strings($input['addLabels'] ?? null);
         $updated = $this->pipelines->run(UpdateMessage::class, new MessageUpdate(
             is_string($input['messageId'] ?? null) ? $input['messageId'] : '',
             is_bool($input['inbox'] ?? null) ? $input['inbox'] : null,
             is_bool($input['read'] ?? null) ? $input['read'] : null,
             $add,
-            self::strings($input['removeLabels'] ?? null),
+            Values::strings($input['removeLabels'] ?? null),
         ));
 
         return match (true) {
@@ -221,7 +218,7 @@ final class AdminSubgraph
             $updated instanceof NotConnected => self::failed(
                 null,
                 strtoupper($updated->reason),
-                self::notConnected($updated),
+                Values::notConnected($updated),
             ),
             $updated instanceof BrokenPipe => throw new RuntimeException(
                 'The message could not be changed',
@@ -242,7 +239,11 @@ final class AdminSubgraph
         return [
             'status' => $this->status(),
             'userErrors' => $watched instanceof NotConnected
-                ? [['path' => null, 'code' => strtoupper($watched->reason), 'message' => self::notConnected($watched)]]
+                ? [[
+                    'path' => null,
+                    'code' => strtoupper($watched->reason),
+                    'message' => Values::notConnected($watched),
+                ]]
                 : [],
         ];
     }
@@ -256,16 +257,6 @@ final class AdminSubgraph
         return ['userErrors' => [['path' => $path, 'code' => $code, 'message' => $message]]];
     }
 
-    private static function notConnected(NotConnected $problem): string
-    {
-        return match ($problem->reason) {
-            'not_configured' => "Gmail's push is not set up on this server.",
-            'missing_scope' => 'The Gmail connection lacks a permission mail needs: connect it again with every scope.',
-            'failing' => 'The Gmail connection fails: connect it again on the Connections screen.',
-            default => 'mail has no Gmail connection: connect Gmail and grant it to mail on the Connections screen.',
-        };
-    }
-
     /** @return array<string, mixed> */
     private static function statusOf(MailStatus $status): array
     {
@@ -273,17 +264,17 @@ final class AdminSubgraph
 
         return [
             'problem' => $mailbox->problem === null ? null : strtoupper($mailbox->problem),
-            'problemAt' => self::time($mailbox->problemAt),
-            'watchedAt' => self::time($mailbox->watchedAt),
-            'watchExpiresAt' => self::time($mailbox->watchExpiresAt),
-            'lastNotificationAt' => self::time($mailbox->lastNotificationAt),
-            'lastReadAt' => self::time($mailbox->lastReadAt),
+            'problemAt' => Values::time($mailbox->problemAt),
+            'watchedAt' => Values::time($mailbox->watchedAt),
+            'watchExpiresAt' => Values::time($mailbox->watchExpiresAt),
+            'lastNotificationAt' => Values::time($mailbox->lastNotificationAt),
+            'lastReadAt' => Values::time($mailbox->lastReadAt),
             'gaps' => $mailbox->gaps,
-            'lastGapAt' => self::time($mailbox->lastGapAt),
+            'lastGapAt' => Values::time($mailbox->lastGapAt),
             'recent' => array_map(static fn (AnnouncedMessage $m): array => [
                 'messageId' => $m->id,
-                'receivedAt' => self::time($m->receivedAt),
-                'announcedAt' => self::time($m->announcedAt),
+                'receivedAt' => Values::time($m->receivedAt),
+                'announcedAt' => Values::time($m->announcedAt),
                 'gmailUrl' => self::gmailUrl($m->id),
             ], $status->recent),
         ];
@@ -295,41 +286,20 @@ final class AdminSubgraph
         return [
             'messageId' => $message->id,
             'threadId' => $message->threadId,
-            'from' => $message->from === null ? null : self::address($message->from),
-            'to' => array_map(self::address(...), $message->to),
+            'from' => $message->from === null ? null : Values::address($message->from),
+            'to' => array_map(Values::address(...), $message->to),
             'subject' => $message->subject,
-            'receivedAt' => self::time($message->receivedAt),
+            'receivedAt' => Values::time($message->receivedAt),
             'labels' => $message->labels,
-            'attachments' => array_map(static fn (AttachmentInfo $a): array => [
-                'name' => $a->name,
-                'mimeType' => $a->mimeType,
-                'size' => $a->size,
-            ], $message->attachments),
+            'attachments' => array_map(Values::attachment(...), $message->attachments),
             'text' => $message->text,
             'gmailUrl' => self::gmailUrl($message->id),
         ];
-    }
-
-    /** @return array{address: string, name: string|null} */
-    private static function address(Address $address): array
-    {
-        return ['address' => $address->address, 'name' => $address->name];
     }
 
     /** The message in Gmail on the web (the first signed-in account). */
     private static function gmailUrl(string $id): string
     {
         return 'https://mail.google.com/mail/u/0/#all/' . rawurlencode($id);
-    }
-
-    /** @return list<string> */
-    private static function strings(mixed $value): array
-    {
-        return is_array($value) ? array_values(array_filter($value, is_string(...))) : [];
-    }
-
-    private static function time(?DateTimeImmutable $time): ?string
-    {
-        return $time?->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.v\Z');
     }
 }

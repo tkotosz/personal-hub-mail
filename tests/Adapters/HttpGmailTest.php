@@ -24,6 +24,7 @@ use App\Domain\SentMail;
 use App\Domain\UnreadableMessage;
 use App\Domain\UpdatedMessage;
 use App\Domain\WatchStarted;
+use App\Infrastructure\Google\GmailApi;
 use App\Infrastructure\Google\HttpGmail;
 use App\Tests\Doubles\SettableClock;
 use LogicException;
@@ -501,6 +502,9 @@ final class HttpGmailTest extends TestCase
         };
         $http = new MockHttpClient($answer);
 
-        return new HttpGmail($http, new Connections($http, 'mail.token', new SettableClock()), $topic);
+        return new HttpGmail(
+            new GmailApi($http, new Connections($http, 'mail.token', new SettableClock())),
+            $topic,
+        );
     }
 }
