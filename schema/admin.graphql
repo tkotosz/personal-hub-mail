@@ -196,6 +196,54 @@ type UpdateMailMessagePayload {
   userErrors: [UserError!]!
 }
 
+input ChangeMailConversationsInput {
+  "1 to 50, each conversation once."
+  changes: [MailConversationChangeInput!]!
+}
+
+"What changes of a conversation, every message of it. Labels go by Gmail's label id."
+input MailConversationChangeInput {
+  conversationId: String!
+  "INBOX puts it back in the inbox, UNREAD marks it unread, STARRED, IMPORTANT, or a label of the owner's."
+  addLabelIds: [String!] = []
+  "INBOX archives it, UNREAD marks it read."
+  removeLabelIds: [String!] = []
+  "true moves it to the trash once its labels changed; false takes it out first; left out: as it is."
+  trash: Boolean
+}
+
+type ChangeMailConversationsPayload {
+  "Those Gmail refused to change, or that are gone; the others changed."
+  failedConversationIds: [String!]!
+  userErrors: [UserError!]!
+}
+
+input CreateMailLabelInput {
+  "1 to 225 characters; a slash puts it under another label."
+  name: String!
+}
+
+type CreateMailLabelPayload {
+  label: MailLabel
+  userErrors: [UserError!]!
+}
+
+input UnsubscribeMailConversationInput {
+  conversationId: String!
+}
+
+type UnsubscribeMailConversationPayload {
+  answer: MailSenderAnswer
+  userErrors: [UserError!]!
+}
+
+"What the sender's server said."
+enum MailSenderAnswer {
+  ACCEPTED
+  REFUSED
+  UNREACHABLE
+}
+
 type RenewMailWatchPayload {
   status: MailStatus!
   userErrors: [UserError!]!
@@ -234,6 +282,19 @@ type Mutation {
   (MISSING_SCOPE: the connection lacks gmail.modify).
   """
   updateMailMessage(input: UpdateMailMessageInput!): UpdateMailMessagePayload!
+  """
+  Changes conversations as the owner sorts them. One that Gmail refuses does not stop the others.
+  Nothing is deleted: Gmail empties its trash after 30 days. No event is announced, as for what the
+  owner does in Gmail. userErrors: INVALID (then nothing changed), and the connection's problems.
+  """
+  changeMailConversations(input: ChangeMailConversationsInput!): ChangeMailConversationsPayload!
+  "Makes a label. userErrors: INVALID, EXISTS, and the connection's problems."
+  createMailLabel(input: CreateMailLabelInput!): CreateMailLabelPayload!
+  """
+  Asks the sender of a conversation to stop sending, where its mail offers to with one request
+  (unsubscribe.way ONE_CLICK). userErrors: NOT_OFFERED, NOT_FOUND, and the connection's problems.
+  """
+  unsubscribeMailConversation(input: UnsubscribeMailConversationInput!): UnsubscribeMailConversationPayload!
   "Starts or renews the watch now, then reads the history once."
   renewMailWatch: RenewMailWatchPayload!
 }

@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Tests\Application\ChangeConversationsContext;
 use App\Tests\Application\ConversationsContext;
 use App\Tests\Application\CountLabelContext;
+use App\Tests\Application\CreateLabelContext;
 use App\Tests\Application\EstimateConversationsContext;
 use App\Tests\Application\ForgetAnnouncedContext;
 use App\Tests\Application\GetConversationContext;
@@ -15,6 +17,7 @@ use App\Tests\Application\ReadNewMailContext;
 use App\Tests\Application\SaveAttachmentContext;
 use App\Tests\Application\SendMailContext;
 use App\Tests\Application\TakePushContext;
+use App\Tests\Application\UnsubscribeFromSenderContext;
 use App\Tests\Application\UpdateMessageContext;
 use App\Tests\Application\WatchMailboxContext;
 use App\Tests\TestContainer;
@@ -49,6 +52,9 @@ return new Config()->withProfile(
             ListLabelsContext::class,
             CountLabelContext::class,
             EstimateConversationsContext::class,
+            ChangeConversationsContext::class,
+            CreateLabelContext::class,
+            UnsubscribeFromSenderContext::class,
         ),
     ),
 );

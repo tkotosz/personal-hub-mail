@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace App\Presentation\Http\GraphQL;
 
+use App\Application\ChangeConversations\ChangeConversations;
+use App\Application\ChangeConversations\Data\AskedChange;
+use App\Application\ChangeConversations\Data\ConversationsToChange;
 use App\Application\CountLabel\CountLabel;
 use App\Application\CountLabel\Data\LabelQuery;
+use App\Application\CreateLabel\CreateLabel;
+use App\Application\CreateLabel\Data\LabelToCreate;
 use App\Application\EstimateConversations\Data\EstimateQuery;
 use App\Application\EstimateConversations\EstimateConversations;
 use App\Application\GetConversation\Data\ConversationQuery;
@@ -14,15 +19,23 @@ use App\Application\ListConversations\Data\ConversationsQuery;
 use App\Application\ListConversations\ListConversations;
 use App\Application\ListLabels\Data\LabelsQuery;
 use App\Application\ListLabels\ListLabels;
+use App\Application\UnsubscribeFromSender\Data\SenderToLeave;
+use App\Application\UnsubscribeFromSender\UnsubscribeFromSender;
+use App\Domain\ChangedConversations;
 use App\Domain\Conversation;
 use App\Domain\ConversationBatch;
 use App\Domain\ConversationMessage;
 use App\Domain\ConversationNotFound;
 use App\Domain\FullConversation;
+use App\Domain\InvalidChange;
+use App\Domain\InvalidLabelName;
 use App\Domain\Label;
 use App\Domain\LabelCount;
+use App\Domain\LabelExists;
 use App\Domain\LabelNotFound;
+use App\Domain\NoOneRequestWayOut;
 use App\Domain\NotConnected;
+use App\Domain\SenderAnswer;
 use RuntimeException;
 use Turnout\Pipeline\BrokenPipe;
 use Turnout\Pipelines;
@@ -48,6 +61,11 @@ final readonly class ConversationFields
             'Query.mailConversation' => fn (mixed $root, array $args): ?array => $this->conversation($args),
             'Query.mailLabels' => fn (): array => $this->labels(),
             'Query.mailLabelCount' => fn (mixed $root, array $args): ?array => $this->count($args),
+            'Mutation.changeMailConversations' => fn (mixed $root, array $args): array => $this->change($args),
+            'Mutation.createMailLabel' => fn (mixed $root, array $args): array => $this->createLabel($args),
+            'Mutation.unsubscribeMailConversation' => fn (mixed $root, array $args): array => $this->unsubscribe(
+                $args,
+            ),
         ];
     }
 
@@ -128,6 +146,105 @@ final readonly class ConversationFields
             $count instanceof LabelCount => ['conversations' => $count->conversations, 'unread' => $count->unread],
             $count instanceof LabelNotFound => null,
             default => throw self::problem($count),
+        };
+    }
+
+    /**
+     * @param array<array-key, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function change(array $args): array
+    {
+        $asked = [];
+        foreach (Values::object(Values::object($args, 'input'), 'changes') as $change) {
+            $change = is_array($change) ? $change : [];
+            $asked[] = new AskedChange(
+                Values::string($change['conversationId'] ?? null),
+                Values::strings($change['addLabelIds'] ?? null),
+                Values::strings($change['removeLabelIds'] ?? null),
+                is_bool($change['trash'] ?? null) ? $change['trash'] : null,
+            );
+        }
+        $changed = $this->pipelines->run(ChangeConversations::class, new ConversationsToChange($asked));
+
+        return match (true) {
+            $changed instanceof ChangedConversations => [
+                'failedConversationIds' => $changed->failedIds,
+                'userErrors' => [],
+            ],
+            // nothing was changed: the caller puts every one of them back
+            $changed instanceof InvalidChange => [
+                'failedConversationIds' => array_column($asked, 'conversationId'),
+                ...Values::failed(['input', 'changes'], 'INVALID', $changed->reason),
+            ],
+            $changed instanceof NotConnected => [
+                'failedConversationIds' => array_column($asked, 'conversationId'),
+                ...Values::failed(null, strtoupper($changed->reason), Values::notConnected($changed)),
+            ],
+            $changed instanceof BrokenPipe => throw self::problem($changed),
+        };
+    }
+
+    /**
+     * @param array<array-key, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function createLabel(array $args): array
+    {
+        $label = $this->pipelines->run(
+            CreateLabel::class,
+            new LabelToCreate(Values::string(Values::object($args, 'input')['name'] ?? null)),
+        );
+
+        return match (true) {
+            $label instanceof Label => [
+                'label' => ['labelId' => $label->id, 'name' => $label->name],
+                'userErrors' => [],
+            ],
+            $label instanceof InvalidLabelName => Values::failed(['input', 'name'], 'INVALID', $label->reason),
+            $label instanceof LabelExists => Values::failed(
+                ['input', 'name'],
+                'EXISTS',
+                "There is already a label named \"$label->name\".",
+            ),
+            $label instanceof NotConnected => Values::failed(
+                null,
+                strtoupper($label->reason),
+                Values::notConnected($label),
+            ),
+            $label instanceof BrokenPipe => throw self::problem($label),
+        };
+    }
+
+    /**
+     * @param array<array-key, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function unsubscribe(array $args): array
+    {
+        $answer = $this->pipelines->run(
+            UnsubscribeFromSender::class,
+            new SenderToLeave(Values::string(Values::object($args, 'input')['conversationId'] ?? null)),
+        );
+
+        return match (true) {
+            $answer instanceof SenderAnswer => ['answer' => $answer->value, 'userErrors' => []],
+            $answer instanceof NoOneRequestWayOut => Values::failed(
+                ['input', 'conversationId'],
+                'NOT_OFFERED',
+                'No message of it offers to unsubscribe with one request.',
+            ),
+            $answer instanceof ConversationNotFound => Values::failed(
+                ['input', 'conversationId'],
+                'NOT_FOUND',
+                'No conversation with that id.',
+            ),
+            $answer instanceof NotConnected => Values::failed(
+                null,
+                strtoupper($answer->reason),
+                Values::notConnected($answer),
+            ),
+            $answer instanceof BrokenPipe => throw self::problem($answer),
         };
     }
 

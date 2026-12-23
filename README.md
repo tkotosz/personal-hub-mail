@@ -95,7 +95,14 @@ conversations (Gmail's threads), labels by Gmail's id:
   sender wrote: show it only in a sandbox without scripts.
 - `mailLabelCount`: a label's exact numbers (the inbox is one); `mailConversationEstimate`: Gmail's
   estimate for any other search.
-- `mailLabels`: the labels the owner made.
+- `mailLabels`: the labels the owner made; `createMailLabel` makes one.
+- `changeMailConversations`: up to 50 conversations at once, each with labels added and taken away
+  (archived: without `INBOX`; read: without `UNREAD`) and a move to the trash or out of it. Those
+  Gmail refused are named; the others change. Nothing is ever deleted: Gmail empties its trash after
+  30 days. No event is announced, as for what the owner does in Gmail.
+- `unsubscribeMailConversation`: asks the sender to stop, where its mail offers to with one request
+  (`List-Unsubscribe-Post`, RFC 8058). The address is read from the mail, never taken from the
+  caller; private networks are refused and no redirect is followed.
 
 A card costs 40 of the 6,000 units Gmail gives one user a minute, a conversation in full 120
 ([quota](https://developers.google.com/workspace/gmail/api/reference/quota)).
@@ -193,9 +200,10 @@ In a running container: `vendor/bin/turnout runs --failed`.
 As the Turnout skeleton (see `AGENTS.md`): `src/Domain/` (the mailbox, messages, the Gmail and
 files interfaces), `src/Application/<UseCase>/` (`TakePush`, `ReadNewMail`, `WatchMailbox`,
 `GetMessage`, `SaveAttachment`, `SendMail`, `ShowStatus`, `ForgetAnnounced`; for sorting
-`ListConversations`, `GetConversation`, `ListLabels`, `CountLabel`, `EstimateConversations`),
+`ListConversations`, `GetConversation`, `ListLabels`, `CountLabel`, `EstimateConversations`,
+`ChangeConversations`, `CreateLabel`, `UnsubscribeFromSender`),
 `src/Infrastructure/` (PostgreSQL, in memory, Gmail's REST API, Google's push signature, the
-files service), and the ways in: `src/Presentation/Http/` (GraphQL, the push endpoint),
+files service, the senders' servers), and the ways in: `src/Presentation/Http/` (GraphQL, the push endpoint),
 `src/Presentation/Cli/` (`db:migrate`, `worker:run`) and `src/Presentation/Events/`. Tests:
 `features/` (Behat: the rules, with a stand-in Gmail), `tests/Unit/`, `tests/Ports/`,
 `tests/Contract/` (in memory and PostgreSQL), `tests/Adapters/` (the Gmail, push and files

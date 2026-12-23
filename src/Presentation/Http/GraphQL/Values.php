@@ -24,6 +24,28 @@ final readonly class Values
         return is_array($value) ? array_values(array_filter($value, is_string(...))) : [];
     }
 
+    /**
+     * An input object or list; [] when missing.
+     *
+     * @param array<array-key, mixed> $args
+     * @return array<array-key, mixed>
+     */
+    public static function object(array $args, string $name): array
+    {
+        return is_array($args[$name] ?? null) ? $args[$name] : [];
+    }
+
+    /**
+     * A mutation's answer when it could not be done.
+     *
+     * @param list<string>|null $path
+     * @return array{userErrors: list<array{path: list<string>|null, code: string, message: string}>}
+     */
+    public static function failed(?array $path, string $code, string $message): array
+    {
+        return ['userErrors' => [['path' => $path, 'code' => $code, 'message' => $message]]];
+    }
+
     /** @return ($time is null ? null : string) */
     public static function time(?DateTimeImmutable $time): ?string
     {

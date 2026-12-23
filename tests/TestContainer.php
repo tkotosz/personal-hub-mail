@@ -12,6 +12,7 @@ use App\Domain\Gmail;
 use App\Domain\MailboxState;
 use App\Domain\PushSender;
 use App\Domain\ReceivedMessages;
+use App\Domain\Senders;
 use App\Infrastructure\InMemory\InMemoryAnnouncements;
 use App\Infrastructure\InMemory\InMemoryMailbox;
 use App\Infrastructure\InMemory\InMemoryReceivedMessages;
@@ -20,6 +21,7 @@ use App\Tests\Doubles\StandInConversations;
 use App\Tests\Doubles\StandInFiles;
 use App\Tests\Doubles\StandInGmail;
 use App\Tests\Doubles\StandInPushSender;
+use App\Tests\Doubles\StandInSenders;
 use PDO;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -56,6 +58,7 @@ final class TestContainer
         $announcements = new InMemoryAnnouncements();
         $gmail = new StandInGmail($clock);
         $conversations = new StandInConversations($gmail);
+        $senders = new StandInSenders();
         $files = new StandInFiles();
 
         return Kernel::boot(dirname(__DIR__), [
@@ -72,6 +75,8 @@ final class TestContainer
             Gmail::class => $gmail,
             StandInConversations::class => $conversations,
             Conversations::class => $conversations,
+            StandInSenders::class => $senders,
+            Senders::class => $senders,
             StandInFiles::class => $files,
             Files::class => $files,
             PushSender::class => new StandInPushSender(),

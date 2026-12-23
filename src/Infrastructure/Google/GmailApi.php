@@ -48,26 +48,32 @@ final readonly class GmailApi
     }
 
     /**
-     * Reads several paths, a few at a time: each one's status and JSON body, in the paths' order.
+     * Makes several calls, a few at a time, whatever becomes of the others: each one's status and
+     * JSON body, in the calls' order; status 0 where Gmail did not answer.
      *
-     * @param list<string> $paths
+     * @param list<array{string, string, 2?: array<string, mixed>}> $calls method, path, options
      * @return list<array{int, array<array-key, mixed>}>|NotConnected
      */
-    public function read(array $paths): array|NotConnected
+    public function each(array $calls): array|NotConnected
     {
         $token = $this->token();
         if ($token instanceof NotConnected) {
             return $token;
         }
         $answers = [];
-        foreach (array_chunk($paths, self::AT_ONCE) as $some) {
+        foreach (array_chunk($calls, self::AT_ONCE) as $some) {
             // each is sent when it is started: only the answers are waited for one after the other
             $started = array_map(
-                fn (string $path): ResponseInterface => $this->start($token, 'GET', $path),
+                fn (array $call): ResponseInterface => $this->start($token, $call[0], $call[1], $call[2] ?? []),
                 $some,
             );
             foreach ($started as $i => $response) {
-                $answer = $this->answer($response, "GET $some[$i]");
+                try {
+                    $answer = $this->answer($response, $some[$i][0] . ' ' . $some[$i][1]);
+                } catch (GmailDown $down) {
+                    // a refused token fails them all; one lost answer fails its own call
+                    $answer = $down instanceof TokenRefused ? throw $down : [0, []];
+                }
                 if ($answer instanceof NotConnected) {
                     return $answer;
                 }
@@ -86,6 +92,9 @@ final readonly class GmailApi
      */
     public static function ok(array $answer, string $what): array
     {
+        if ($answer[0] === 0) {
+            throw new GmailDown("Gmail did not answer to $what");
+        }
         if ($answer[0] !== 200) {
             $error = Json::object($answer[1], 'error');
             $message = is_string($error['message'] ?? null) ? $error['message'] : '';
@@ -139,7 +148,7 @@ final readonly class GmailApi
         $body = is_array($body) ? $body : [];
         if ($status === 401) {
             $this->connections->forget(self::PROVIDER);
-            throw new GmailDown('Gmail refused the access token: asked for anew next time');
+            throw new TokenRefused('Gmail refused the access token: asked for anew next time');
         }
         if ($status === 403 && str_contains($content, 'insufficientPermissions')) {
             return new NotConnected('missing_scope');

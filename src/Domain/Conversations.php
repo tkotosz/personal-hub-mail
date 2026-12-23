@@ -53,4 +53,23 @@ interface Conversations
      * @throws RuntimeException Gmail is down
      */
     public function count(string $labelId): LabelCount|LabelNotFound|NotConnected;
+
+    /**
+     * Changes conversations, each on its own: one Gmail refuses does not stop the others. A change
+     * into the state a conversation is already in succeeds.
+     *
+     * @param list<ConversationChange> $changes
+     * @throws RuntimeException Gmail is down
+     */
+    public function change(array $changes): ChangedConversations|NotConnected;
+
+    /** @throws RuntimeException Gmail is down */
+    public function makeLabel(LabelName $name): Label|LabelExists|NotConnected;
+
+    /**
+     * The newest way to unsubscribe that a message of the conversation offers; null when none does.
+     *
+     * @throws RuntimeException Gmail is down
+     */
+    public function wayOut(string $id): Unsubscribe|ConversationNotFound|NotConnected|null;
 }
