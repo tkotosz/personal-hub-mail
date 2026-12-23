@@ -6,6 +6,7 @@ each new message once as the event `mail.message.received`, so the owner's autom
 react ("when an electricity bill arrives, put its PDF into the bills import folder"). It also
 reads a message, saves an attachment to the hub's files, archives or labels a message, and sends
 mail from the owner's Gmail.
+It gives the admin app the conversations to sort, too.
 Headless: Claude's tools `mail_*` and the admin app's Mail screen. Built with the
 [Turnout](https://turnout.readthedocs.io/) framework.
 
@@ -83,6 +84,21 @@ still succeeds: a caller told otherwise would send the same mail again.
   text, files from `mail/` attached (at most 10, 18 MB in all). Notifying the owner is the
   notifier's job, not this.
 - `renewMailWatch`: the watch now (the Mail screen's button).
+
+For sorting mail in the admin app, and for nothing else (none of these is a tool), whole
+conversations (Gmail's threads), labels by Gmail's id:
+
+- `mailConversations`: the newest conversations matching a search in Gmail's language, as cards, at
+  most 50 at once. Each batch starts from the newest again, because sorting changes what matches:
+  the caller names those it has seen (`exclude`).
+- `mailConversation`: a conversation with every message's HTML or text body. The HTML is what the
+  sender wrote: show it only in a sandbox without scripts.
+- `mailLabelCount`: a label's exact numbers (the inbox is one); `mailConversationEstimate`: Gmail's
+  estimate for any other search.
+- `mailLabels`: the labels the owner made.
+
+A card costs 40 of the 6,000 units Gmail gives one user a minute, a conversation in full 120
+([quota](https://developers.google.com/workspace/gmail/api/reference/quota)).
 
 ## Gmail's push
 
@@ -176,7 +192,8 @@ In a running container: `vendor/bin/turnout runs --failed`.
 
 As the Turnout skeleton (see `AGENTS.md`): `src/Domain/` (the mailbox, messages, the Gmail and
 files interfaces), `src/Application/<UseCase>/` (`TakePush`, `ReadNewMail`, `WatchMailbox`,
-`GetMessage`, `SaveAttachment`, `SendMail`, `ShowStatus`, `ForgetAnnounced`),
+`GetMessage`, `SaveAttachment`, `SendMail`, `ShowStatus`, `ForgetAnnounced`; for sorting
+`ListConversations`, `GetConversation`, `ListLabels`, `CountLabel`, `EstimateConversations`),
 `src/Infrastructure/` (PostgreSQL, in memory, Gmail's REST API, Google's push signature, the
 files service), and the ways in: `src/Presentation/Http/` (GraphQL, the push endpoint),
 `src/Presentation/Cli/` (`db:migrate`, `worker:run`) and `src/Presentation/Events/`. Tests:

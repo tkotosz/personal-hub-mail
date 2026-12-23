@@ -116,7 +116,7 @@ final readonly class GmailMessage
      * @param array<array-key, mixed> $part
      * @return array<string, string>
      */
-    private static function headers(array $part): array
+    public static function headers(array $part): array
     {
         $headers = [];
         foreach (Json::objects($part, 'headers') as $header) {
@@ -131,7 +131,7 @@ final readonly class GmailMessage
      * @param array<array-key, mixed> $payload
      * @return list<AttachmentInfo>
      */
-    private static function attachments(array $payload): array
+    public static function attachments(array $payload): array
     {
         $attachments = [];
         foreach (self::parts($payload) as $part) {
@@ -149,22 +149,30 @@ final readonly class GmailMessage
         return $attachments;
     }
 
+    /**
+     * The body of the media type given as UTF-8 text, the first there is; null without one.
+     *
+     * @param array<array-key, mixed> $payload
+     */
+    public static function bodyOf(array $payload, string $type): ?string
+    {
+        foreach (self::parts($payload) as $part) {
+            if (Json::string($part, 'filename') === '' && strtolower(Json::string($part, 'mimeType')) === $type) {
+                return self::body($part);
+            }
+        }
+
+        return null;
+    }
+
     /** @param array<array-key, mixed> $payload */
     private static function text(array $payload): string
     {
-        $html = null;
-        foreach (self::parts($payload) as $part) {
-            if (Json::string($part, 'filename') !== '') {
-                continue;
-            }
-            $type = strtolower(Json::string($part, 'mimeType'));
-            if ($type === 'text/plain') {
-                return self::body($part);
-            }
-            if ($type === 'text/html' && $html === null) {
-                $html = self::body($part);
-            }
+        $text = self::bodyOf($payload, 'text/plain');
+        if ($text !== null) {
+            return $text;
         }
+        $html = self::bodyOf($payload, 'text/html');
 
         return $html === null ? '' : self::plain($html);
     }

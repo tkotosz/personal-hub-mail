@@ -65,6 +65,81 @@ type MailAttachment {
   size: Int!
 }
 
+"""
+A conversation of the owner's Gmail in brief, for sorting mail: its latest message stands for all of
+it. Read from Gmail now (mail keeps no copy).
+"""
+type MailConversation {
+  "Gmail's thread id."
+  conversationId: String!
+  from: MailAddress
+  subject: String!
+  lastMessageAt: DateTime!
+  "The start of the latest message, as Gmail gives it."
+  preview: String!
+  messageCount: Int!
+  hasAttachment: Boolean!
+  "The labels of all its messages together, by Gmail's label id (INBOX, UNREAD, Label_7, …)."
+  labelIds: [String!]!
+  "The newest way to unsubscribe that one of its messages offers; null when none does."
+  unsubscribe: MailUnsubscribe
+}
+
+type MailUnsubscribe {
+  way: MailUnsubscribeWay!
+  "The address to open (WEB, MAIL) or to send the request to (ONE_CLICK)."
+  address: String!
+}
+
+enum MailUnsubscribeWay {
+  "One request, without anything to fill in (RFC 8058)."
+  ONE_CLICK
+  "A web page to open."
+  WEB
+  "An email to send (a mailto address)."
+  MAIL
+}
+
+type MailConversationBatch {
+  "Newest first."
+  nodes: [MailConversation!]!
+  hasMore: Boolean!
+}
+
+"A conversation with its messages in full, newest first."
+type MailConversationDetails {
+  conversationId: String!
+  subject: String!
+  messages: [MailConversationMessage!]!
+}
+
+type MailConversationMessage {
+  messageId: String!
+  from: MailAddress
+  to: [MailAddress!]!
+  cc: [MailAddress!]!
+  sentAt: DateTime!
+  preview: String!
+  "The HTML body as it was sent: show it only in a sandbox without scripts."
+  html: String
+  "The plain-text body, where there is no HTML one."
+  text: String
+  attachments: [MailAttachment!]!
+}
+
+"A label the owner made."
+type MailLabel {
+  labelId: String!
+  name: String!
+}
+
+"A label's exact numbers of conversations."
+type MailLabelCount {
+  conversations: Int!
+  "Those with an unread message."
+  unread: Int!
+}
+
 type UserError @shareable {
   path: [String!]
   code: String!
@@ -130,6 +205,20 @@ type Query {
   mailStatus: MailStatus!
   "A message by its Gmail id; null when there is none."
   mailMessage(messageId: String!): MailMessage
+  """
+  The newest conversations matching a search (Gmail's search language), at most 50 at once. It starts
+  from the newest each time, because sorting changes what matches: name the conversations already
+  seen in exclude.
+  """
+  mailConversations(search: String = "", labelIds: [String!] = [], exclude: [String!] = [], first: Int = 15): MailConversationBatch!
+  "Gmail's estimate of how many conversations match a search."
+  mailConversationEstimate(search: String = "", labelIds: [String!] = []): Int!
+  "A conversation in full; null when there is none."
+  mailConversation(conversationId: String!): MailConversationDetails
+  "The labels the owner made, by name."
+  mailLabels: [MailLabel!]!
+  "The numbers of a label, one of Gmail's own (INBOX) too; null when there is none."
+  mailLabelCount(labelId: String!): MailLabelCount
 }
 
 type Mutation {

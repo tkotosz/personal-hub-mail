@@ -2,8 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Tests\Application\ConversationsContext;
+use App\Tests\Application\CountLabelContext;
+use App\Tests\Application\EstimateConversationsContext;
 use App\Tests\Application\ForgetAnnouncedContext;
+use App\Tests\Application\GetConversationContext;
 use App\Tests\Application\GetMessageContext;
+use App\Tests\Application\ListConversationsContext;
+use App\Tests\Application\ListLabelsContext;
 use App\Tests\Application\MailboxContext;
 use App\Tests\Application\ReadNewMailContext;
 use App\Tests\Application\SaveAttachmentContext;
@@ -20,7 +26,7 @@ use Behat\Config\Suite;
 // words, run through the use cases on the application's own container with the in-memory stores
 // and stand-ins for Gmail and the files service (TestContainer, made anew for each scenario).
 // Behat gives each context, and each step, the services they name by type (`autowire`). Every
-// context is listed here: the shared one first, then one per use case. The ways in are tested
+// context is listed here: the shared ones first, then one per use case. The ways in are tested
 // with PHPUnit (tests/Ports/).
 return new Config()->withProfile(
     new Profile('default')->withSuite(
@@ -29,6 +35,7 @@ return new Config()->withProfile(
             'autowire' => true,
         ])->withContexts(
             MailboxContext::class,
+            ConversationsContext::class,
             TakePushContext::class,
             ReadNewMailContext::class,
             WatchMailboxContext::class,
@@ -37,6 +44,11 @@ return new Config()->withProfile(
             GetMessageContext::class,
             UpdateMessageContext::class,
             ForgetAnnouncedContext::class,
+            ListConversationsContext::class,
+            GetConversationContext::class,
+            ListLabelsContext::class,
+            CountLabelContext::class,
+            EstimateConversationsContext::class,
         ),
     ),
 );

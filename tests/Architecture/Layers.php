@@ -6,6 +6,7 @@ namespace App\Tests\Architecture;
 
 use App\Application\ShowStatus\ReadModel\AnnouncedMessage;
 use App\Application\ShowStatus\ReadModel\RecentMessages;
+use BackedEnum;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
@@ -42,6 +43,8 @@ final class Layers
                 Selector::classname(DateTimeImmutable::class),
                 // a value that can't be made (InvalidText) is a domain error, as the pipeline knows them
                 Selector::classname(DomainError::class),
+                // an enum with values (UnsubscribeWay) is one of PHP's own interfaces
+                Selector::classname(BackedEnum::class),
             )
             ->because('the domain is what the other layers build on');
     }

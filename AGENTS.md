@@ -30,8 +30,11 @@ when a release needs a new setting, container or event label, which then changes
   cases run from resolvers, the event handler and the worker through `Pipelines::run()`, so they
   are kept, logged and traced as requests are. The tests keep no runs (`TestContainer`:
   `Traces => null`).
-- Gmail is reached only through `src/Domain/Gmail.php` (`HttpGmail`, the token from personal-hub's
-  connections service); the application tests use `tests/Doubles/StandInGmail.php`. A change to
+- Gmail is reached only through `src/Domain/Gmail.php` (`HttpGmail`: messages, history, the watch)
+  and `src/Domain/Conversations.php` (`HttpConversations`: sorting mail), both over `GmailApi` (the
+  token from personal-hub's connections service); the application tests use
+  `tests/Doubles/StandInGmail.php` and `StandInConversations.php`. The fields for sorting
+  (`ConversationFields`) are for the admin app: none becomes a tool. A change to
   what counts as new mail (`src/Domain/NewMail.php`) changes `features/read_new_mail.feature` and
   the README.
 - Nothing of the owner's mail is logged, kept or put in a test: tests use made-up messages.

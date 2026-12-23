@@ -23,30 +23,16 @@ use App\Domain\UnreadableMessage;
 use App\Domain\UpdatedMessage;
 use App\Domain\WatchStarted;
 use DateTimeImmutable;
-use JsonException;
-use PersonalHub\Sdk\Connections\Connections;
-use PersonalHub\Sdk\Connections\ConnectionsUnavailable;
-use PersonalHub\Sdk\Connections\NoCredential;
 use RuntimeException;
 use Safe\DateTimeImmutable as SafeTime;
 use Symfony\Component\Mime\Email;
-use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
-use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Throwable;
 
 use function Safe\preg_match;
 
-/**
- * The owner's Gmail over its REST API (gmail.googleapis.com, `users/me`), with the access token
- * of the connection granted to mail (personal-hub's connections service, provider `gmail`).
- * Without a connection every call gives NotConnected with connections' reason; a token Gmail
- * refuses is asked for anew next time; Gmail not answering throws. Nothing is logged of what it
- * reads.
- */
+/** The owner's Gmail over its REST API: its messages, labels, history and watch. */
 final class HttpGmail implements Gmail
 {
-    public const string PROVIDER = 'gmail';
-    private const string API = 'https://gmail.googleapis.com/gmail/v1/users/me';
     /** messages listed per page (Gmail's most) */
     private const int PAGE = 500;
     /** what a Gmail message id looks like */
@@ -60,8 +46,7 @@ final class HttpGmail implements Gmail
      *     '' where Gmail's push is not set up: no watch
      */
     public function __construct(
-        private readonly HttpClientInterface $http,
-        private readonly Connections $connections,
+        private readonly GmailApi $gmail,
         private readonly string $topic,
     ) {
     }
@@ -71,11 +56,11 @@ final class HttpGmail implements Gmail
         if ($this->topic === '') {
             return new NotConnected('not_configured');
         }
-        $answer = $this->call('POST', '/watch', ['json' => ['topicName' => $this->topic]]);
+        $answer = $this->gmail->call('POST', '/watch', ['json' => ['topicName' => $this->topic]]);
         if ($answer instanceof NotConnected) {
             return $answer;
         }
-        $body = self::ok($answer, 'watch');
+        $body = GmailApi::ok($answer, 'watch');
         $expiration = Json::string($body, 'expiration');
         if (preg_match('/^[0-9]{1,16}$/', $expiration) !== 1) {
             throw new RuntimeException('Gmail started a watch without its expiry');
@@ -90,7 +75,7 @@ final class HttpGmail implements Gmail
         $newest = $after;
         $page = null;
         do {
-            $answer = $this->call('GET', '/history', ['query' => [
+            $answer = $this->gmail->call('GET', '/history', ['query' => [
                 'startHistoryId' => $after->asString(),
                 'historyTypes' => 'messageAdded',
                 'maxResults' => self::PAGE,
@@ -102,7 +87,7 @@ final class HttpGmail implements Gmail
             if ($answer[0] === 404) {
                 return new HistoryExpired();
             }
-            $body = self::ok($answer, 'history');
+            $body = GmailApi::ok($answer, 'history');
             foreach (Json::objects($body, 'history') as $entry) {
                 foreach (Json::objects($entry, 'messagesAdded') as $messageAdded) {
                     $message = Json::object($messageAdded, 'message');
@@ -121,9 +106,9 @@ final class HttpGmail implements Gmail
 
     public function currentHistoryId(): HistoryId|NotConnected
     {
-        $answer = $this->call('GET', '/profile');
+        $answer = $this->gmail->call('GET', '/profile');
 
-        return $answer instanceof NotConnected ? $answer : self::historyId(self::ok($answer, 'profile'));
+        return $answer instanceof NotConnected ? $answer : self::historyId(GmailApi::ok($answer, 'profile'));
     }
 
     public function receivedSince(DateTimeImmutable $since): array|NotConnected
@@ -131,7 +116,7 @@ final class HttpGmail implements Gmail
         $ids = [];
         $page = null;
         do {
-            $answer = $this->call('GET', '/messages', ['query' => [
+            $answer = $this->gmail->call('GET', '/messages', ['query' => [
                 // spam and trash are left out unless asked for
                 'q' => 'after:' . $since->getTimestamp() . ' -in:sent -in:drafts -in:chats',
                 'maxResults' => self::PAGE,
@@ -140,7 +125,7 @@ final class HttpGmail implements Gmail
             if ($answer instanceof NotConnected) {
                 return $answer;
             }
-            $body = self::ok($answer, 'messages');
+            $body = GmailApi::ok($answer, 'messages');
             foreach (Json::objects($body, 'messages') as $message) {
                 $id = Json::string($message, 'id');
                 if ($id !== '') {
@@ -191,14 +176,14 @@ final class HttpGmail implements Gmail
         $data = Json::string($body, 'data');
         $attachmentId = Json::string($body, 'attachmentId');
         if ($data === '' && $attachmentId !== '') {
-            $answer = $this->call(
+            $answer = $this->gmail->call(
                 'GET',
                 '/messages/' . rawurlencode($messageId) . '/attachments/' . rawurlencode($attachmentId),
             );
             if ($answer instanceof NotConnected) {
                 return $answer;
             }
-            $data = Json::string(self::ok($answer, 'attachment'), 'data');
+            $data = Json::string(GmailApi::ok($answer, 'attachment'), 'data');
         }
 
         return new AttachmentContent(
@@ -224,7 +209,7 @@ final class HttpGmail implements Gmail
         if (!is_array($remove)) {
             return $remove;
         }
-        $answer = $this->call('POST', '/messages/' . $messageId . '/modify', ['json' => [
+        $answer = $this->gmail->call('POST', '/messages/' . $messageId . '/modify', ['json' => [
             'addLabelIds' => $add,
             'removeLabelIds' => $remove,
         ]]);
@@ -234,7 +219,7 @@ final class HttpGmail implements Gmail
         if ($answer[0] === 404 || $answer[0] === 400) {
             return new MessageNotFound($messageId);
         }
-        $ids = Json::strings(self::ok($answer, 'modify'), 'labelIds');
+        $ids = Json::strings(GmailApi::ok($answer, 'modify'), 'labelIds');
         $names = $this->labelNames($ids);
         if ($names instanceof NotConnected) {
             return $names;
@@ -245,12 +230,12 @@ final class HttpGmail implements Gmail
 
     public function send(OutgoingMail $mail): SentMail|NotConnected
     {
-        $profile = $this->call('GET', '/profile');
+        $profile = $this->gmail->call('GET', '/profile');
         if ($profile instanceof NotConnected) {
             return $profile;
         }
         $email = new Email()
-            ->from(Json::string(self::ok($profile, 'profile'), 'emailAddress'))
+            ->from(Json::string(GmailApi::ok($profile, 'profile'), 'emailAddress'))
             ->to(...array_map(static fn (EmailAddress $a): string => $a->asString(), $mail->to))
             ->subject($mail->subject)
             ->text($mail->text);
@@ -258,12 +243,12 @@ final class HttpGmail implements Gmail
             $email->attach($file->bytes, $file->name, $file->mediaType);
         }
         $raw = rtrim(strtr(base64_encode($email->toString()), '+/', '-_'), '=');
-        $answer = $this->call('POST', '/messages/send', ['json' => ['raw' => $raw]]);
+        $answer = $this->gmail->call('POST', '/messages/send', ['json' => ['raw' => $raw]]);
         if ($answer instanceof NotConnected) {
             return $answer;
         }
 
-        return new SentMail(Json::string(self::ok($answer, 'send'), 'id'));
+        return new SentMail(Json::string(GmailApi::ok($answer, 'send'), 'id'));
     }
 
     /**
@@ -276,7 +261,7 @@ final class HttpGmail implements Gmail
         if (preg_match(self::MESSAGE_ID, $id) !== 1) {
             return new MessageNotFound($id);
         }
-        $answer = $this->call('GET', '/messages/' . $id, ['query' => ['format' => 'full']]);
+        $answer = $this->gmail->call('GET', '/messages/' . $id, ['query' => ['format' => 'full']]);
         if ($answer instanceof NotConnected) {
             return $answer;
         }
@@ -284,7 +269,7 @@ final class HttpGmail implements Gmail
             return new MessageNotFound($id);
         }
 
-        return self::ok($answer, 'message');
+        return GmailApi::ok($answer, 'message');
     }
 
     /**
@@ -356,79 +341,16 @@ final class HttpGmail implements Gmail
      */
     private function readLabels(): array|NotConnected
     {
-        $answer = $this->call('GET', '/labels');
+        $answer = $this->gmail->call('GET', '/labels');
         if ($answer instanceof NotConnected) {
             return $answer;
         }
         $labels = [];
-        foreach (Json::objects(self::ok($answer, 'labels'), 'labels') as $label) {
+        foreach (Json::objects(GmailApi::ok($answer, 'labels'), 'labels') as $label) {
             $labels[Json::string($label, 'id')] = Json::string($label, 'name');
         }
 
         return $this->labels = $labels;
-    }
-
-    /**
-     * A call with the connection's access token: its status and JSON body.
-     *
-     * @param array<string, mixed> $options
-     * @return array{int, array<array-key, mixed>}|NotConnected
-     */
-    private function call(string $method, string $path, array $options = []): array|NotConnected
-    {
-        try {
-            $token = $this->connections->credential(self::PROVIDER)->accessToken;
-        } catch (NoCredential $missing) {
-            return new NotConnected($missing->reason);
-        } catch (ConnectionsUnavailable $exception) {
-            throw new GmailDown('connections did not answer for Gmail', 0, $exception);
-        }
-        if ($token === null) {
-            return new NotConnected('not_connected');
-        }
-        try {
-            $response = $this->http->request($method, self::API . $path, [
-                ...$options,
-                'headers' => ['Authorization' => "Bearer $token", 'Accept' => 'application/json'],
-                'timeout' => 30,
-            ]);
-            $status = $response->getStatusCode();
-            $content = $response->getContent(false);
-        } catch (ExceptionInterface $exception) {
-            throw new GmailDown("Gmail did not answer ($method $path)", 0, $exception);
-        }
-        try {
-            $body = $content === '' ? [] : json_decode($content, true, 64, JSON_THROW_ON_ERROR);
-        } catch (JsonException $exception) {
-            throw new GmailDown("Gmail answered $status with no JSON ($method $path)", 0, $exception);
-        }
-        $body = is_array($body) ? $body : [];
-        if ($status === 401) {
-            $this->connections->forget(self::PROVIDER);
-            throw new GmailDown('Gmail refused the access token: asked for anew next time');
-        }
-        if ($status === 403 && str_contains($content, 'insufficientPermissions')) {
-            return new NotConnected('missing_scope');
-        }
-
-        return [$status, $body];
-    }
-
-    /**
-     * The body of a 200 answer; any other status throws.
-     *
-     * @param array{int, array<array-key, mixed>} $answer
-     * @return array<array-key, mixed>
-     */
-    private static function ok(array $answer, string $what): array
-    {
-        if ($answer[0] !== 200) {
-            $error = Json::object($answer[1], 'error');
-            $message = is_string($error['message'] ?? null) ? $error['message'] : '';
-            throw new GmailDown("Gmail answered $answer[0] to $what" . ($message === '' ? '' : ": $message"));
-        }
-
-        return $answer[1];
     }
 
     /** @param array<array-key, mixed> $body */
