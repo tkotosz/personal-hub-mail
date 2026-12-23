@@ -10,6 +10,7 @@ use App\Domain\Gmail;
 use App\Domain\MailboxState;
 use App\Domain\PushSender;
 use App\Domain\ReceivedMessages;
+use App\Domain\Senders;
 use App\Infrastructure\Events\CorrelationIdExtension;
 use App\Infrastructure\Files\HttpFiles;
 use App\Infrastructure\Google\GmailApi;
@@ -20,6 +21,7 @@ use App\Infrastructure\Postgres\Connection;
 use App\Infrastructure\Postgres\PostgresAnnouncements;
 use App\Infrastructure\Postgres\PostgresMailbox;
 use App\Infrastructure\Postgres\PostgresReceivedMessages;
+use App\Infrastructure\Senders\HttpSenders;
 use App\Presentation\Cli\Cli;
 use App\Presentation\Http\Api;
 use App\Presentation\Http\Middleware;
@@ -37,6 +39,7 @@ use PersonalHub\Sdk\Logging\LogContext;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Tkotosz\CloudEventsOutbox\Amqp\AmqpUrl;
 use Tkotosz\CloudEventsOutbox\EventRecorder;
@@ -96,6 +99,10 @@ return [
         $optional($c, 'MAIL_PUBSUB_TOPIC'),
     ),
     Conversations::class => HttpConversations::class,
+    // the senders' servers, for unsubscribing: their addresses come from mail, so never a private one
+    Senders::class => static fn (): Senders => new HttpSenders(
+        new NoPrivateNetworkHttpClient(HttpClient::create()),
+    ),
     PushSender::class => static fn (Container $c): PushSender => new GooglePushSender(
         $c->get(HttpClientInterface::class),
         $optional($c, 'MAIL_PUSH_AUDIENCE'),

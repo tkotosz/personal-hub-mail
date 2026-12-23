@@ -124,17 +124,17 @@ final class AdminSubgraph
 
         return match (true) {
             $saved instanceof SavedFile => ['fileId' => $saved->id, 'path' => $saved->path, 'userErrors' => []],
-            $saved instanceof MessageNotFound => self::failed(
+            $saved instanceof MessageNotFound => Values::failed(
                 ['input', 'messageId'],
                 'NOT_FOUND',
                 'No message with that id.',
             ),
-            $saved instanceof AttachmentNotFound => self::failed(
+            $saved instanceof AttachmentNotFound => Values::failed(
                 ['input', 'name'],
                 'NOT_FOUND',
                 'The message has no attachment with that name.',
             ),
-            $saved instanceof NotConnected => self::failed(
+            $saved instanceof NotConnected => Values::failed(
                 null,
                 strtoupper($saved->reason),
                 Values::notConnected($saved),
@@ -163,13 +163,17 @@ final class AdminSubgraph
 
         return match (true) {
             $sent instanceof SentMail => ['messageId' => $sent->id, 'userErrors' => []],
-            $sent instanceof InvalidMail => self::failed(['input', $sent->field], 'INVALID', $sent->reason),
-            $sent instanceof FileNotFound => self::failed(
+            $sent instanceof InvalidMail => Values::failed(['input', $sent->field], 'INVALID', $sent->reason),
+            $sent instanceof FileNotFound => Values::failed(
                 ['input', 'attachments'],
                 'NOT_FOUND',
                 "No file at $sent->path that mail may read (its own folder, mail/).",
             ),
-            $sent instanceof NotConnected => self::failed(null, strtoupper($sent->reason), Values::notConnected($sent)),
+            $sent instanceof NotConnected => Values::failed(
+                null,
+                strtoupper($sent->reason),
+                Values::notConnected($sent),
+            ),
             $sent instanceof BrokenPipe => throw new RuntimeException(
                 'The mail could not be sent',
                 0,
@@ -200,22 +204,22 @@ final class AdminSubgraph
                 'labels' => $updated->labels,
                 'userErrors' => [],
             ],
-            $updated instanceof InvalidChange => self::failed(
+            $updated instanceof InvalidChange => Values::failed(
                 $updated->field === null ? null : ['input', $updated->field],
                 'INVALID',
                 $updated->reason,
             ),
-            $updated instanceof LabelNotFound => self::failed(
+            $updated instanceof LabelNotFound => Values::failed(
                 ['input', in_array($updated->name, $add, true) ? 'addLabels' : 'removeLabels'],
                 'LABEL_NOT_FOUND',
                 "No label named \"$updated->name\" (mail never makes labels).",
             ),
-            $updated instanceof MessageNotFound => self::failed(
+            $updated instanceof MessageNotFound => Values::failed(
                 ['input', 'messageId'],
                 'NOT_FOUND',
                 'No message with that id.',
             ),
-            $updated instanceof NotConnected => self::failed(
+            $updated instanceof NotConnected => Values::failed(
                 null,
                 strtoupper($updated->reason),
                 Values::notConnected($updated),
@@ -246,15 +250,6 @@ final class AdminSubgraph
                 ]]
                 : [],
         ];
-    }
-
-    /**
-     * @param list<string>|null $path
-     * @return array<string, mixed>
-     */
-    private static function failed(?array $path, string $code, string $message): array
-    {
-        return ['userErrors' => [['path' => $path, 'code' => $code, 'message' => $message]]];
     }
 
     /** @return array<string, mixed> */

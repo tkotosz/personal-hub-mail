@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Doubles;
 
 use App\Domain\Address;
+use App\Domain\ChangedConversations;
 use App\Domain\Conversation;
 use App\Domain\ConversationBatch;
 use App\Domain\ConversationMessage;
@@ -13,8 +14,11 @@ use App\Domain\Conversations;
 use App\Domain\FullConversation;
 use App\Domain\Label;
 use App\Domain\LabelCount;
+use App\Domain\LabelExists;
+use App\Domain\LabelName;
 use App\Domain\LabelNotFound;
 use App\Domain\NotConnected;
+use App\Domain\Unsubscribe;
 use Safe\DateTimeImmutable;
 
 /**
@@ -27,13 +31,17 @@ final class StandInConversations implements Conversations
     public array $all = [];
     /** @var list<Label> */
     public array $made = [];
+    /** @var list<string> conversations Gmail refuses to change */
+    public array $refused = [];
+    /** @var list<string> conversations in the trash */
+    public array $trash = [];
 
     public function __construct(private readonly StandInGmail $gmail)
     {
     }
 
     /** @param list<string> $labelIds */
-    public function arrive(string $id, string $subject, array $labelIds): void
+    public function arrive(string $id, string $subject, array $labelIds, ?Unsubscribe $unsubscribe = null): void
     {
         $this->all[$id] = new Conversation(
             $id,
@@ -44,7 +52,7 @@ final class StandInConversations implements Conversations
             1,
             false,
             $labelIds,
-            null,
+            $unsubscribe,
         );
     }
 
@@ -108,6 +116,55 @@ final class StandInConversations implements Conversations
             count($this->matching('', [$labelId])),
             count($this->matching('', [$labelId, 'UNREAD'])),
         );
+    }
+
+    public function change(array $changes): ChangedConversations|NotConnected
+    {
+        if ($this->gmail->notConnected !== null) {
+            return new NotConnected($this->gmail->notConnected);
+        }
+        $failed = [];
+        foreach ($changes as $change) {
+            $id = $change->conversationId;
+            $found = $this->all[$id] ?? null;
+            if ($found === null || in_array($id, $this->refused, true)) {
+                $failed[] = $id;
+                continue;
+            }
+            $labels = array_values(array_unique([
+                ...array_diff($found->labelIds, $change->removeLabelIds),
+                ...$change->addLabelIds,
+            ]));
+            $this->arrive($id, $found->subject, $labels, $found->unsubscribe);
+            $this->trash = match ($change->trash) {
+                null => $this->trash,
+                true => [...$this->trash, $id],
+                false => array_values(array_diff($this->trash, [$id])),
+            };
+        }
+
+        return new ChangedConversations($failed);
+    }
+
+    public function makeLabel(LabelName $name): Label|LabelExists|NotConnected
+    {
+        if ($this->gmail->notConnected !== null) {
+            return new NotConnected($this->gmail->notConnected);
+        }
+        if (in_array($name->asString(), array_column($this->made, 'name'), true)) {
+            return new LabelExists($name->asString());
+        }
+
+        return $this->made[] = new Label('Label_' . count($this->made), $name->asString());
+    }
+
+    public function wayOut(string $id): Unsubscribe|ConversationNotFound|NotConnected|null
+    {
+        if ($this->gmail->notConnected !== null) {
+            return new NotConnected($this->gmail->notConnected);
+        }
+
+        return isset($this->all[$id]) ? $this->all[$id]->unsubscribe : new ConversationNotFound($id);
     }
 
     /**

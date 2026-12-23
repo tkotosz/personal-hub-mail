@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace App\Tests\Ports\Http;
 
+use App\Application\ChangeConversations\ChangeConversations;
+use App\Application\ChangeConversations\Data\AskedChange;
+use App\Application\ChangeConversations\Data\ConversationsToChange;
 use App\Application\CountLabel\CountLabel;
 use App\Application\CountLabel\Data\LabelQuery;
+use App\Application\CreateLabel\CreateLabel;
+use App\Application\CreateLabel\Data\LabelToCreate;
 use App\Application\EstimateConversations\Data\EstimateQuery;
 use App\Application\EstimateConversations\EstimateConversations;
 use App\Application\GetConversation\Data\ConversationQuery;
@@ -13,17 +18,25 @@ use App\Application\GetConversation\GetConversation;
 use App\Application\ListConversations\Data\ConversationsQuery;
 use App\Application\ListConversations\ListConversations;
 use App\Application\ListLabels\ListLabels;
+use App\Application\UnsubscribeFromSender\Data\SenderToLeave;
+use App\Application\UnsubscribeFromSender\UnsubscribeFromSender;
 use App\Domain\Address;
 use App\Domain\AttachmentInfo;
+use App\Domain\ChangedConversations;
 use App\Domain\Conversation;
 use App\Domain\ConversationBatch;
 use App\Domain\ConversationMessage;
 use App\Domain\ConversationNotFound;
 use App\Domain\FullConversation;
+use App\Domain\InvalidChange;
+use App\Domain\InvalidLabelName;
 use App\Domain\Label;
 use App\Domain\LabelCount;
+use App\Domain\LabelExists;
 use App\Domain\LabelNotFound;
+use App\Domain\NoOneRequestWayOut;
 use App\Domain\NotConnected;
+use App\Domain\SenderAnswer;
 use App\Domain\Unsubscribe;
 use App\Domain\UnsubscribeWay;
 use App\Presentation\Http\GraphQL\AdminGraphQLEndpoint;
@@ -165,6 +178,101 @@ final class ConversationFieldsTest extends TestCase
         return [
             'no connection' => [new NotConnected('not_granted')],
             'Gmail is down' => [new BrokenPipe(new RuntimeException('down'), 'FindConversations')],
+        ];
+    }
+
+    public function testChangesAreMadeAndTheRefusedOnesNamed(): void
+    {
+        $change = StandIn::giving(new ChangedConversations(['c2']));
+
+        self::assertSame(
+            ['data' => ['changeMailConversations' => ['failedConversationIds' => ['c2'], 'userErrors' => []]]],
+            self::ask('mutation { changeMailConversations(input: { changes: [
+                { conversationId: "c1", removeLabelIds: ["INBOX"], trash: true },
+                { conversationId: "c2", addLabelIds: ["STARRED"] }
+            ] }) { failedConversationIds userErrors { code } } }', [ChangeConversations::class => $change]),
+        );
+        self::assertEquals(new ConversationsToChange([
+            new AskedChange('c1', [], ['INBOX'], true),
+            new AskedChange('c2', ['STARRED'], [], null),
+        ]), $change->received());
+    }
+
+    #[DataProvider('refusals')]
+    public function testAChangeThatWasNotMadeNamesThemAll(object $given, string $code): void
+    {
+        self::assertSame(
+            ['data' => ['changeMailConversations' => [
+                'failedConversationIds' => ['c1'],
+                'userErrors' => [['code' => $code]],
+            ]]],
+            self::ask('mutation { changeMailConversations(input: { changes: [{ conversationId: "c1" }] })
+                { failedConversationIds userErrors { code } } }', [
+                ChangeConversations::class => StandIn::giving($given),
+            ]),
+        );
+    }
+
+    /** @return array<string, array{object, string}> */
+    public static function refusals(): array
+    {
+        return [
+            'nothing to change' => [new InvalidChange(null, 'Nothing to change.'), 'INVALID'],
+            'no permission' => [new NotConnected('missing_scope'), 'MISSING_SCOPE'],
+        ];
+    }
+
+    #[DataProvider('labels')]
+    public function testALabelIsMadeOrRefused(object $given, mixed $expected): void
+    {
+        $create = StandIn::giving($given);
+
+        self::assertSame(['data' => ['createMailLabel' => $expected]], self::ask(
+            'mutation { createMailLabel(input: { name: "Later" }) { label { labelId name } userErrors { code } } }',
+            [CreateLabel::class => $create],
+        ));
+        self::assertEquals(new LabelToCreate('Later'), $create->received());
+    }
+
+    /** @return array<string, array{object, mixed}> */
+    public static function labels(): array
+    {
+        $failed = static fn (string $code): array => ['label' => null, 'userErrors' => [['code' => $code]]];
+
+        return [
+            'made' => [
+                new Label('Label_9', 'Later'),
+                ['label' => ['labelId' => 'Label_9', 'name' => 'Later'], 'userErrors' => []],
+            ],
+            'taken' => [new LabelExists('Later'), $failed('EXISTS')],
+            'no name' => [new InvalidLabelName('A label needs a name.'), $failed('INVALID')],
+            'no connection' => [new NotConnected('not_granted'), $failed('NOT_GRANTED')],
+        ];
+    }
+
+    #[DataProvider('answers')]
+    public function testTheSendersAnswerIsTold(object $given, ?string $answer, ?string $code): void
+    {
+        $unsubscribe = StandIn::giving($given);
+
+        self::assertSame(['data' => ['unsubscribeMailConversation' => [
+            'answer' => $answer,
+            'userErrors' => $code === null ? [] : [['code' => $code]],
+        ]]], self::ask(
+            'mutation { unsubscribeMailConversation(input: { conversationId: "c1" }) { answer userErrors { code } } }',
+            [UnsubscribeFromSender::class => $unsubscribe],
+        ));
+        self::assertEquals(new SenderToLeave('c1'), $unsubscribe->received());
+    }
+
+    /** @return array<string, array{object, string|null, string|null}> */
+    public static function answers(): array
+    {
+        return [
+            'accepted' => [SenderAnswer::Accepted, 'ACCEPTED', null],
+            'not offered' => [new NoOneRequestWayOut('c1'), null, 'NOT_OFFERED'],
+            'gone' => [new ConversationNotFound('c1'), null, 'NOT_FOUND'],
+            'no connection' => [new NotConnected('not_granted'), null, 'NOT_GRANTED'],
         ];
     }
 

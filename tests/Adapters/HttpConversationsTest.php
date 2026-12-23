@@ -6,13 +6,19 @@ namespace App\Tests\Adapters;
 
 use App\Domain\Address;
 use App\Domain\AttachmentInfo;
+use App\Domain\ChangedConversations;
 use App\Domain\Conversation;
 use App\Domain\ConversationBatch;
+use App\Domain\ConversationChange;
 use App\Domain\ConversationMessage;
 use App\Domain\ConversationNotFound;
 use App\Domain\FullConversation;
+use App\Domain\InvalidChange;
+use App\Domain\InvalidLabelName;
 use App\Domain\Label;
 use App\Domain\LabelCount;
+use App\Domain\LabelExists;
+use App\Domain\LabelName;
 use App\Domain\LabelNotFound;
 use App\Domain\NotConnected;
 use App\Domain\Unsubscribe;
@@ -43,6 +49,8 @@ final class HttpConversationsTest extends TestCase
 
     /** @var list<string> "METHOD path?query" of each call to Gmail */
     private array $calls = [];
+    /** @var list<string> the body of each, '' without one */
+    private array $bodies = [];
 
     public function testASearchGivesTheConversationsAsCards(): void
     {
@@ -211,6 +219,107 @@ final class HttpConversationsTest extends TestCase
         self::assertEquals(new LabelNotFound('a/b'), $gmail->count('a/b'));
     }
 
+    public function testAConversationsStepsFollowOneAnother(): void
+    {
+        $gmail = $this->gmail([
+            'POST /threads/c2/untrash' => [200, []],
+            'POST /threads/c1/modify' => [200, []],
+            'POST /threads/c2/modify' => [200, []],
+            'POST /threads/c1/trash' => [200, []],
+            'POST /threads/c3/trash' => [200, []],
+        ]);
+
+        self::assertEquals(new ChangedConversations([]), $gmail->change([
+            self::change('c1', [], ['UNREAD'], true),
+            self::change('c2', ['INBOX', 'UNREAD'], [], false),
+            self::change('c3', [], [], true),
+        ]));
+        self::assertSame([
+            'POST /threads/c2/untrash',
+            'POST /threads/c1/modify',
+            'POST /threads/c2/modify',
+            'POST /threads/c1/trash',
+            'POST /threads/c3/trash',
+        ], $this->calls);
+        self::assertSame([
+            '{"addLabelIds":[],"removeLabelIds":["UNREAD"]}',
+            '{"addLabelIds":["INBOX","UNREAD"],"removeLabelIds":[]}',
+        ], array_values(array_filter($this->bodies, static fn (string $body): bool => $body !== '')));
+    }
+
+    public function testAConversationRefusedGoesNoFurtherAndTheOthersDo(): void
+    {
+        $gmail = $this->gmail([
+            'POST /threads/c1/modify' => [429, []],
+            'POST /threads/c2/modify' => [200, []],
+            'POST /threads/c2/trash' => [404, []],
+            'POST /threads/c3/modify' => [200, []],
+        ]);
+
+        self::assertEquals(new ChangedConversations(['c1', 'c2']), $gmail->change([
+            self::change('c1', [], ['UNREAD'], true),
+            self::change('c2', [], ['UNREAD'], true),
+            self::change('c3', [], ['UNREAD'], null),
+        ]));
+    }
+
+    public function testOneLostAnswerFailsItsOwnConversationOnly(): void
+    {
+        $http = new MockHttpClient(static fn (string $method, string $url): MockResponse => match (true) {
+            str_starts_with($url, 'http://connections:8080/') => self::token(),
+            str_contains($url, '/c1/') => new MockResponse('', ['error' => 'connection reset']),
+            default => new MockResponse('{}'),
+        });
+
+        self::assertEquals(new ChangedConversations(['c1']), self::adapter($http)->change([
+            self::change('c1', [], ['INBOX'], null),
+            self::change('c2', [], ['INBOX'], null),
+        ]));
+    }
+
+    public function testARefusedTokenIsAFailureOfAll(): void
+    {
+        $gmail = $this->gmail(['POST /threads/c1/modify' => [401, []]]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageIs('Gmail refused the access token: asked for anew next time');
+        $gmail->change([self::change('c1', [], ['INBOX'], null)]);
+    }
+
+    public function testALabelIsMade(): void
+    {
+        $gmail = $this->gmail(['POST /labels' => [200, ['id' => 'Label_9', 'name' => 'Later']]]);
+
+        self::assertEquals(new Label('Label_9', 'Later'), $gmail->makeLabel(self::labelName('Later')));
+        self::assertSame(
+            ['{"name":"Later","labelListVisibility":"labelShow","messageListVisibility":"show"}'],
+            $this->bodies,
+        );
+    }
+
+    public function testALabelThatIsThereAlready(): void
+    {
+        $gmail = $this->gmail(['POST /labels' => [409, ['error' => ['message' => 'Label name exists']]]]);
+
+        self::assertEquals(new LabelExists('Later'), $gmail->makeLabel(self::labelName('Later')));
+    }
+
+    public function testTheWayOutIsReadFromTheMail(): void
+    {
+        $gmail = $this->gmail([
+            'GET /threads/c1' . self::CARD => [200, ['id' => 'c1', 'messages' => [self::message('m1', [], [
+                'List-Unsubscribe' => '<https://a.example/u>',
+                'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
+            ])]]],
+            'GET /threads/c2' . self::CARD => [200, ['id' => 'c2', 'messages' => [self::message('m2', [], [])]]],
+            'GET /threads/c9' . self::CARD => [404, []],
+        ]);
+
+        self::assertEquals(new Unsubscribe(UnsubscribeWay::OneClick, 'https://a.example/u'), $gmail->wayOut('c1'));
+        self::assertNull($gmail->wayOut('c2'));
+        self::assertEquals(new ConversationNotFound('c9'), $gmail->wayOut('c9'));
+    }
+
     public function testWithoutAConnectionNothingIsAskedOfGmail(): void
     {
         $http = new MockHttpClient(static fn (string $method, string $url): MockResponse => str_starts_with(
@@ -254,6 +363,24 @@ final class HttpConversationsTest extends TestCase
         ];
     }
 
+    /**
+     * @param list<string> $add
+     * @param list<string> $remove
+     */
+    private static function change(string $id, array $add, array $remove, ?bool $trash): ConversationChange
+    {
+        $change = ConversationChange::from($id, $add, $remove, $trash);
+
+        return $change instanceof InvalidChange ? throw new LogicException($change->reason) : $change;
+    }
+
+    private static function labelName(string $name): LabelName
+    {
+        $label = LabelName::from($name);
+
+        return $label instanceof InvalidLabelName ? throw new LogicException($label->reason) : $label;
+    }
+
     private static function base64url(string $bytes): string
     {
         return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
@@ -279,16 +406,19 @@ final class HttpConversationsTest extends TestCase
     /** @param array<string, array{int, array<string, mixed>}> $answers by "METHOD path?query" after users/me */
     private function gmail(array $answers): HttpConversations
     {
-        return self::adapter(new MockHttpClient(function (string $method, string $url) use ($answers): MockResponse {
+        $answer = function (string $method, string $url, array $options) use ($answers): MockResponse {
             if (str_starts_with($url, 'http://connections:8080/')) {
                 return self::token();
             }
             $key = $method . ' ' . substr($url, strlen(self::API));
             $this->calls[] = $key;
+            $this->bodies[] = is_string($options['body'] ?? null) ? $options['body'] : '';
             [$status, $body] = $answers[$key]
                 ?? throw new LogicException("Gmail was not expected to be asked: $key");
 
             return new MockResponse(json_encode($body), ['http_code' => $status]);
-        }));
+        };
+
+        return self::adapter(new MockHttpClient($answer));
     }
 }

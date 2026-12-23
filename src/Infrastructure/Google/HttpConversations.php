@@ -4,15 +4,20 @@ declare(strict_types=1);
 
 namespace App\Infrastructure\Google;
 
+use App\Domain\ChangedConversations;
 use App\Domain\Conversation;
 use App\Domain\ConversationBatch;
+use App\Domain\ConversationChange;
 use App\Domain\ConversationNotFound;
 use App\Domain\Conversations;
 use App\Domain\FullConversation;
 use App\Domain\Label;
 use App\Domain\LabelCount;
+use App\Domain\LabelExists;
+use App\Domain\LabelName;
 use App\Domain\LabelNotFound;
 use App\Domain\NotConnected;
+use App\Domain\Unsubscribe;
 use Throwable;
 
 use function Safe\preg_match;
@@ -58,8 +63,8 @@ final readonly class HttpConversations implements Conversations
             $page = Json::string($body, 'nextPageToken');
         } while (count($ids) < $first && $page !== '' && ++$pages < self::PAGES);
 
-        $answers = $this->gmail->read(array_map(
-            static fn (string $id): string => '/threads/' . rawurlencode($id) . self::CARD,
+        $answers = $this->gmail->each(array_map(
+            static fn (string $id): array => ['GET', '/threads/' . rawurlencode($id) . self::CARD],
             array_slice($ids, 0, $first),
         ));
         if ($answers instanceof NotConnected) {
@@ -139,6 +144,80 @@ final readonly class HttpConversations implements Conversations
         $body = GmailApi::ok($answer, 'label');
 
         return new LabelCount(self::number($body, 'threadsTotal'), self::number($body, 'threadsUnread'));
+    }
+
+    /**
+     * In rounds, so that each conversation's steps follow one another: out of the trash, then the
+     * labels, then to the trash.
+     */
+    public function change(array $changes): ChangedConversations|NotConnected
+    {
+        $rounds = [
+            static fn (ConversationChange $c): ?array => $c->trash === false ? ['untrash', []] : null,
+            static fn (ConversationChange $c): ?array => $c->addLabelIds === [] && $c->removeLabelIds === []
+                ? null
+                : ['modify', ['json' => [
+                    'addLabelIds' => $c->addLabelIds,
+                    'removeLabelIds' => $c->removeLabelIds,
+                ]]],
+            static fn (ConversationChange $c): ?array => $c->trash === true ? ['trash', []] : null,
+        ];
+        $failed = [];
+        foreach ($rounds as $step) {
+            $calls = [];
+            $ids = [];
+            foreach ($changes as $change) {
+                $call = in_array($change->conversationId, $failed, true) ? null : $step($change);
+                if ($call !== null) {
+                    $calls[] = ['POST', "/threads/$change->conversationId/$call[0]", $call[1]];
+                    $ids[] = $change->conversationId;
+                }
+            }
+            $answers = $this->gmail->each($calls);
+            if ($answers instanceof NotConnected) {
+                return $answers;
+            }
+            foreach ($answers as $i => [$status]) {
+                if ($status !== 200) {
+                    $failed[] = $ids[$i];
+                }
+            }
+        }
+
+        return new ChangedConversations($failed);
+    }
+
+    public function makeLabel(LabelName $name): Label|LabelExists|NotConnected
+    {
+        $answer = $this->gmail->call('POST', '/labels', ['json' => [
+            'name' => $name->asString(),
+            'labelListVisibility' => 'labelShow',
+            'messageListVisibility' => 'show',
+        ]]);
+        if ($answer instanceof NotConnected) {
+            return $answer;
+        }
+        if ($answer[0] === 409) {
+            return new LabelExists($name->asString());
+        }
+
+        return new Label(Json::string(GmailApi::ok($answer, 'label'), 'id'), $name->asString());
+    }
+
+    public function wayOut(string $id): Unsubscribe|ConversationNotFound|NotConnected|null
+    {
+        if (preg_match(self::ID, $id) !== 1) {
+            return new ConversationNotFound($id);
+        }
+        $answer = $this->gmail->call('GET', "/threads/$id" . self::CARD);
+        if ($answer instanceof NotConnected) {
+            return $answer;
+        }
+        if ($answer[0] === 404 || $answer[0] === 400) {
+            return new ConversationNotFound($id);
+        }
+
+        return GmailThread::card(GmailApi::ok($answer, 'thread'))->unsubscribe;
     }
 
     /** @param array<array-key, mixed> $thread */
