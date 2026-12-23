@@ -89,6 +89,8 @@ final class Layers
                 // push's signature (JWT), the MIME message sent
                 Selector::inNamespace('Symfony\Contracts\HttpClient'),
                 Selector::inNamespace('PersonalHub\Sdk\Connections'),
+                // how long the token may still be kept
+                Selector::inNamespace('Psr\Clock'),
                 Selector::inNamespace('Firebase\JWT'),
                 Selector::inNamespace('Symfony\Component\Mime'),
                 Selector::classname(JsonException::class),

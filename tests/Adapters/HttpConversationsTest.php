@@ -24,7 +24,9 @@ use App\Domain\NotConnected;
 use App\Domain\Unsubscribe;
 use App\Domain\UnsubscribeWay;
 use App\Infrastructure\Google\GmailApi;
+use App\Infrastructure\Google\GmailToken;
 use App\Infrastructure\Google\HttpConversations;
+use App\Tests\Doubles\ArrayMemory;
 use App\Tests\Doubles\SettableClock;
 use LogicException;
 use PersonalHub\Sdk\Connections\Connections;
@@ -35,6 +37,7 @@ use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
 use function Safe\json_encode;
+use function Safe\preg_match_all;
 
 /**
  * The conversations' adapter against Gmail's documented answers (made-up mail), with the
@@ -51,6 +54,8 @@ final class HttpConversationsTest extends TestCase
     private array $calls = [];
     /** @var list<string> the body of each, '' without one */
     private array $bodies = [];
+    /** @var list<int> how many conversations each batch request asked for */
+    private array $batches = [];
 
     public function testASearchGivesTheConversationsAsCards(): void
     {
@@ -132,6 +137,45 @@ final class HttpConversationsTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageIs('Gmail answered 429 to thread: Too many requests');
         $gmail->search('', [], [], 15);
+    }
+
+    public function testCardsAreReadFifteenInARequest(): void
+    {
+        $ids = array_map(static fn (int $i): string => "c$i", range(1, 40));
+        $answers = ['GET /threads?maxResults=50' => [200, [
+            'threads' => array_map(static fn (string $id): array => ['id' => $id], $ids),
+        ]]];
+        foreach ($ids as $id) {
+            $answers["GET /threads/$id" . self::CARD] = [200, [
+                'id' => $id,
+                'messages' => [self::message('m', [], [])],
+            ]];
+        }
+
+        $batch = $this->gmail($answers)->search('', [], [], 40);
+
+        self::assertInstanceOf(ConversationBatch::class, $batch);
+        self::assertSame($ids, array_column($batch->conversations, 'id'));
+        self::assertSame([15, 15, 10], $this->batches);
+    }
+
+    public function testWhatGmailRefusesInABatchIsAskedAgainAlone(): void
+    {
+        $one = static fn (string $id): array => [200, ['id' => $id, 'messages' => [self::message('m', [], [])]]];
+        $gmail = $this->gmail([
+            'GET /threads?maxResults=50' => [200, ['threads' => [['id' => 'c1'], ['id' => 'c2'], ['id' => 'c3']]]],
+            'GET /threads/c1' . self::CARD => $one('c1'),
+            'GET /threads/c2' . self::CARD => $one('c2'),
+            'BATCHED /threads/c2' . self::CARD => [429, ['error' => ['message' => 'Too many concurrent requests']]],
+            'GET /threads/c3' . self::CARD => $one('c3'),
+        ]);
+
+        $batch = $gmail->search('', [], [], 15);
+
+        self::assertInstanceOf(ConversationBatch::class, $batch);
+        self::assertSame(['c1', 'c2', 'c3'], array_column($batch->conversations, 'id'));
+        self::assertSame('GET /threads/c2' . self::CARD, $this->calls[4]);
+        self::assertCount(5, $this->calls);
     }
 
     public function testAnErrorDoesNotNameWhatWasSearched(): void
@@ -399,8 +443,39 @@ final class HttpConversationsTest extends TestCase
     private static function adapter(MockHttpClient $http): HttpConversations
     {
         return new HttpConversations(
-            new GmailApi($http, new Connections($http, 'mail.token', new SettableClock())),
+            new GmailApi($http, new GmailToken(
+                new Connections($http, 'mail.token', new SettableClock()),
+                new ArrayMemory(),
+                new SettableClock(),
+            )),
         );
+    }
+
+    /**
+     * A batch request answered as Gmail documents it: a complete HTTP answer in each part, in the
+     * calls' order. `BATCHED path` is what a path answers here when it differs from asked alone.
+     *
+     * @param array<string, array{int, array<string, mixed>}> $answers
+     */
+    private function batch(string $body, array $answers): MockResponse
+    {
+        preg_match_all('#^GET /gmail/v1/users/me(\S+)\r$#m', $body, $found);
+        $paths = $found[1];
+        $this->batches[] = count($paths);
+        $parts = '';
+        foreach ($paths as $path) {
+            $this->calls[] = "GET $path";
+            $this->bodies[] = '';
+            [$status, $answer] = $answers["BATCHED $path"] ?? $answers["GET $path"]
+                ?? throw new LogicException("Gmail was not expected to be asked: $path");
+            $parts .= "--batch_x\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 $status Some\r\n"
+                . "Content-Type: application/json; charset=UTF-8\r\nVary: Origin\r\n\r\n"
+                . json_encode($answer, JSON_PRETTY_PRINT) . "\r\n";
+        }
+
+        return new MockResponse("$parts--batch_x--\r\n", [
+            'response_headers' => ['content-type: multipart/mixed; boundary=batch_x'],
+        ]);
     }
 
     /** @param array<string, array{int, array<string, mixed>}> $answers by "METHOD path?query" after users/me */
@@ -409,6 +484,9 @@ final class HttpConversationsTest extends TestCase
         $answer = function (string $method, string $url, array $options) use ($answers): MockResponse {
             if (str_starts_with($url, 'http://connections:8080/')) {
                 return self::token();
+            }
+            if ($url === 'https://gmail.googleapis.com/batch/gmail/v1') {
+                return $this->batch(is_string($options['body'] ?? null) ? $options['body'] : '', $answers);
             }
             $key = $method . ' ' . substr($url, strlen(self::API));
             $this->calls[] = $key;

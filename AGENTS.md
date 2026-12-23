@@ -31,8 +31,10 @@ when a release needs a new setting, container or event label, which then changes
   are kept, logged and traced as requests are. The tests keep no runs (`TestContainer`:
   `Traces => null`).
 - Gmail is reached only through `src/Domain/Gmail.php` (`HttpGmail`: messages, history, the watch)
-  and `src/Domain/Conversations.php` (`HttpConversations`: sorting mail), both over `GmailApi` (the
-  token from personal-hub's connections service); the application tests use
+  and `src/Domain/Conversations.php` (`HttpConversations`: sorting mail), both over `GmailApi`. The
+  token comes from personal-hub's connections service and is kept in the server's memory (APCu) for
+  at most 5 minutes, never past its expiry and never on disk (`GmailToken`). Many reads go in batch
+  requests of 15 (`GmailApi::read()`): much larger ones Gmail refuses in part. The application tests use
   `tests/Doubles/StandInGmail.php` and `StandInConversations.php`. The fields for sorting
   (`ConversationFields`) are for the admin app: none becomes a tool. A change to
   what counts as new mail (`src/Domain/NewMail.php`) changes `features/read_new_mail.feature` and
