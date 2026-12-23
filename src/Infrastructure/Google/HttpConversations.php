@@ -63,8 +63,8 @@ final readonly class HttpConversations implements Conversations
             $page = Json::string($body, 'nextPageToken');
         } while (count($ids) < $first && $page !== '' && ++$pages < self::PAGES);
 
-        $answers = $this->gmail->each(array_map(
-            static fn (string $id): array => ['GET', '/threads/' . rawurlencode($id) . self::CARD],
+        $answers = $this->gmail->read(array_map(
+            static fn (string $id): string => '/threads/' . rawurlencode($id) . self::CARD,
             array_slice($ids, 0, $first),
         ));
         if ($answers instanceof NotConnected) {

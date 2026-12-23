@@ -13,10 +13,12 @@ use App\Domain\ReceivedMessages;
 use App\Domain\Senders;
 use App\Infrastructure\Events\CorrelationIdExtension;
 use App\Infrastructure\Files\HttpFiles;
+use App\Infrastructure\Google\ApcuMemory;
 use App\Infrastructure\Google\GmailApi;
 use App\Infrastructure\Google\GooglePushSender;
 use App\Infrastructure\Google\HttpConversations;
 use App\Infrastructure\Google\HttpGmail;
+use App\Infrastructure\Google\SharedMemory;
 use App\Infrastructure\Postgres\Connection;
 use App\Infrastructure\Postgres\PostgresAnnouncements;
 use App\Infrastructure\Postgres\PostgresMailbox;
@@ -94,6 +96,8 @@ return [
         $c->get(ClockInterface::class),
         $optional($c, 'CONNECTIONS_URL', 'http://connections:8080'),
     ),
+    // the access token between requests, in the server's memory only (GmailToken)
+    SharedMemory::class => ApcuMemory::class,
     Gmail::class => static fn (Container $c): Gmail => new HttpGmail(
         $c->get(GmailApi::class),
         $optional($c, 'MAIL_PUBSUB_TOPIC'),
